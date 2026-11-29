@@ -26,6 +26,9 @@ dependencies = [
     "zarr==3.3.0",
 ]
 
+[project.scripts]
+pyciam-hpc = "pyciam_hpc.cli:main"
+
 # One group per pyCIAM engine.
 [dependency-groups]
 dev = ["pytest", "ruff"]
