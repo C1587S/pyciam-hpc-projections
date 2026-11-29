@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run uv and fail if it prints a warning: uv ignores a [tool.uv] table it
+# cannot read with only a warning. -q would hide it.
+set -uo pipefail
+
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+uv "$@" 2> "$err"
+status=$?
+cat "$err" >&2
+if grep -q '^warning' "$err"; then
+    echo "uv-strict: uv printed a warning; treating it as an error" >&2
+    exit 1
+fi
+exit $status
