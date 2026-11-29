@@ -101,3 +101,7 @@ line-length = 100
 
 [tool.ruff.lint]
 extend-select = ["B", "I", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# the check reports every failure instead of stopping at the first
+"container/check_image.py" = ["BLE001"]
