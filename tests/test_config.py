@@ -26,9 +26,28 @@ def test_inequality_defaults():
     assert c.vsl == cfg.VSL("store", 10_950_000.0, 2019, "epa_scaled", 1.0)
     assert sorted(c.existing) == ["slr", "slr:climate-global"]
     assert c.subset == cfg.Subset()
-    # the value earlier runs read from params.json through pandas.read_json
-    assert c.params["pcfixedfrac"] == 0.30000000000000004
     assert len(c.params) == 25
+
+
+def test_params_are_the_numbers_earlier_runs_read():
+    """Earlier runs read params.json with pandas.read_json, which on x86-64 scales a
+    decimal's digits in double arithmetic: 0.3 and 1.7 come out one unit in the last
+    place higher, enough to move NPV in its last digits."""
+
+    def as_pandas(text):
+        whole, _, digits = text.partition(".")
+        fraction = 0.0
+        for digit in digits:
+            fraction = fraction * 10.0 + int(digit)
+        return int(whole) + fraction * float(f"1e-{len(digits)}")
+
+    params = cfg.resolve("rcc", "inequality").params
+    decimals = {k: v for k, v in params.items() if isinstance(v, float)}
+    assert len(decimals) == 12
+    for name, value in decimals.items():
+        assert as_pandas(f"{value:.6g}") == value, name
+    assert params["pcfixedfrac"] == 0.30000000000000004
+    assert params["wall_width2height"] == 1.7000000000000002
 
 
 def test_layers_in_order():
@@ -159,7 +178,7 @@ def test_hash_follows_what_decides_the_stores(override):
 
 def test_hash_is_stable():
     # changes only when a stage's inputs or settings change; update it then
-    assert cfg.resolve("rcc", "inequality").hash[:12] == "1f64972290d5"
+    assert cfg.resolve("rcc", "inequality").hash[:12] == "abe9a5de691c"
 
 
 def test_config_is_frozen():

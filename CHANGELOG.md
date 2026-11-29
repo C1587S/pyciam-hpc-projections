@@ -19,3 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Config options for the dollar year of the store and of the finals, converted with the US GDP implicit price deflator in `data/gdpdef.csv`, and for the VSL.
 - A manifest per run folder, and a record of each execution of a step.
 - Inequality image `pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif` in `/project/cil/coastal/pyciam/containers/`, sha256 `24fbd254425309df5ec2a7da3d555e897e484316f59844a2681f123e925d7f74`.
+
+### Fixed
+
+- `wall_width2height` is the number earlier runs read from params.json, 1.7000000000000002; with 1.7 the NPV of the protect cases differed in its last digits.

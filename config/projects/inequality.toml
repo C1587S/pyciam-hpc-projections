@@ -62,11 +62,12 @@ democost = 0.05
 depr = 0
 dr = 0.02
 movefactor = 7.6
-# params.json says 0.3; earlier runs read it with pandas.read_json, which gives this
+# params.json says 0.3 and 1.7; earlier runs read it with pandas.read_json on x86-64,
+# which scales the digits in double arithmetic and gives these
 pcfixedfrac = 0.30000000000000004
 reactive_retreat_factor = 1
 wall_maintcost = 0.02
-wall_width2height = 1.7
+wall_width2height = 1.7000000000000002
 wmaxrate = 0.01
 at_start = [2005, 2010, 2020, 2030, 2040, 2050, 2060, 2070, 2080, 2090]
 model_start = 2005
