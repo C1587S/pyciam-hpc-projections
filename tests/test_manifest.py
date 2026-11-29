@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -80,6 +81,23 @@ def test_each_execution_leaves_a_record(run, monkeypatch):
     assert first["engine"]["commit"] and first["engine"]["version"]
     assert first["finished"] >= first["started"] and first["image"] is None
     assert first["machine"]["cpu"] and "numpy_simd" in first["machine"]
+    assert first["machine"]["threads"]["OPENBLAS_NUM_THREADS"] == "1"
+    assert first["peak_rss_mb"] > 0
+
+
+def test_a_process_gives_its_numerical_libraries_one_thread(monkeypatch):
+    monkeypatch.setenv("OMP_NUM_THREADS", "8")
+    code = (
+        "import sys, pyciam_hpc; assert 'numpy' not in sys.modules; "
+        "import json, numpy, threadpoolctl; from pyciam_hpc import manifest; "
+        "pools = [pool['num_threads'] for pool in threadpoolctl.threadpool_info()]; "
+        "print(json.dumps([pools, manifest.machine()['threads']]))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+    pools, threads = json.loads(done.stdout)
+    # the libraries threadpoolctl knows, which NumPy's on Linux is one of
+    assert set(pools) <= {1}
+    assert threads["OMP_NUM_THREADS"] == "1" and set(threads.values()) == {"1"}
 
 
 def test_releases_run_from_a_clean_clone(monkeypatch):

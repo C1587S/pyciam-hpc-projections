@@ -1,5 +1,6 @@
 """A run on small synthetic stores, with pyCIAM's model calls replaced by arithmetic."""
 
+import os
 import shutil
 import warnings
 
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
+from pyciam_hpc import cli
 from pyciam_hpc import config as cfg
 from pyciam_hpc.paths import RunPaths
 
@@ -162,51 +164,73 @@ def npv_value(case, region, scenario, sample, ssp, iam):
     return 1000.0 + ((case * 37 + cell * 11) % 101) * 10 + case / 7
 
 
+def get_refa(fts_map, output_path, econ_input_path, slr_input_path, params, **kwargs):
+    from pyCIAM.io import save_to_zarr_region
+
+    segs, samples = fts_map
+    assert set(segs) <= set(xr.open_zarr(econ_input_path).seg.values)
+    values = [[refa_value(seg, sample) for sample in samples] for seg in segs]
+    refa = xr.DataArray(
+        values, dims=("seg", "sample"), coords={"seg": segs, "sample": samples}, name="refA"
+    )
+    refa["case"] = (("seg", "sample"), np.zeros_like(values, dtype="uint8"))
+    save_to_zarr_region(refa, output_path, storage_options=kwargs["storage_options"])
+
+
+def calc_all_cases(fts_map, params, econ_input_path, slr_input_paths, **kwargs):
+    from pyCIAM.constants import COSTTYPES, SOLVCASES
+
+    regions, samples = fts_map
+    assert kwargs["output_path"] is None
+    # as pyCIAM reads refA
+    segs = ["_".join(r.split("_")[:2]) for r in regions]
+    refa = xr.open_zarr(kwargs["refA_path"], chunks=None).refA.sel(seg=segs).drop_vars("case")
+    assert refa.sel(sample=list(samples)).notnull().all()
+    scenarios = ["ncc_" + kwargs["slr_names"][0], *SCENARIOS]
+    coords = {
+        "case": SOLVCASES,
+        "seg_ir": list(regions),
+        "scenario": scenarios,
+        "sample": list(samples),
+        "ssp": SSPS,
+        "iam": IAMS,
+    }
+    npv = xr.DataArray(
+        np.zeros([len(v) for v in coords.values()]), dims=list(coords), coords=coords
+    )
+    for index in np.ndindex(npv.shape):
+        labels = [v[i] for v, i in zip(coords.values(), index, strict=True)]
+        npv.values[index] = npv_value(index[0], *labels[1:])
+    year = xr.DataArray(np.arange(2005, 2031), dims="year", coords={"year": np.arange(2005, 2031)})
+    costtype = xr.DataArray(np.arange(1, 7), dims="costtype", coords={"costtype": COSTTYPES})
+    costs = npv * costtype / 21 * (1 + (year - 2005) / 100)
+    return xr.Dataset({"costs": costs.transpose("seg_ir", ...), "npv": npv})
+
+
 @pytest.fixture
 def model(monkeypatch):
     """pyCIAM's get_refA and calc_all_cases, with arithmetic in place of the model."""
     import pyCIAM.run
-    from pyCIAM.constants import COSTTYPES, SOLVCASES
-    from pyCIAM.io import save_to_zarr_region
-
-    def get_refa(fts_map, output_path, econ_input_path, slr_input_path, params, **kwargs):
-        segs, samples = fts_map
-        assert set(segs) <= set(xr.open_zarr(econ_input_path).seg.values)
-        values = [[refa_value(seg, sample) for sample in samples] for seg in segs]
-        refa = xr.DataArray(
-            values, dims=("seg", "sample"), coords={"seg": segs, "sample": samples}, name="refA"
-        )
-        refa["case"] = (("seg", "sample"), np.zeros_like(values, dtype="uint8"))
-        save_to_zarr_region(refa, output_path, storage_options=kwargs["storage_options"])
-
-    def calc_all_cases(fts_map, params, econ_input_path, slr_input_paths, **kwargs):
-        regions, samples = fts_map
-        assert kwargs["output_path"] is None
-        # as pyCIAM reads refA
-        segs = ["_".join(r.split("_")[:2]) for r in regions]
-        refa = xr.open_zarr(kwargs["refA_path"], chunks=None).refA.sel(seg=segs).drop_vars("case")
-        assert refa.sel(sample=list(samples)).notnull().all()
-        scenarios = ["ncc_" + kwargs["slr_names"][0], *SCENARIOS]
-        coords = {
-            "case": SOLVCASES,
-            "seg_ir": list(regions),
-            "scenario": scenarios,
-            "sample": list(samples),
-            "ssp": SSPS,
-            "iam": IAMS,
-        }
-        npv = xr.DataArray(
-            np.zeros([len(v) for v in coords.values()]), dims=list(coords), coords=coords
-        )
-        for index in np.ndindex(npv.shape):
-            labels = [v[i] for v, i in zip(coords.values(), index, strict=True)]
-            npv.values[index] = npv_value(index[0], *labels[1:])
-        year = xr.DataArray(
-            np.arange(2005, 2031), dims="year", coords={"year": np.arange(2005, 2031)}
-        )
-        costtype = xr.DataArray(np.arange(1, 7), dims="costtype", coords={"costtype": COSTTYPES})
-        costs = npv * costtype / 21 * (1 + (year - 2005) / 100)
-        return xr.Dataset({"costs": costs.transpose("seg_ir", ...), "npv": npv})
 
     monkeypatch.setattr(pyCIAM.run, "get_refA", get_refa)
     monkeypatch.setattr(pyCIAM.run, "calc_all_cases", calc_all_cases)
+
+
+def pool_runner(*args, fail=None, die=None):
+    """cli._runner for a process of a pool, which starts without the model fixture's
+    patches. Its runner fails the task at index `fail` and dies on the one at `die`."""
+    import pyCIAM.run
+
+    pyCIAM.run.get_refA, pyCIAM.run.calc_all_cases = get_refa, calc_all_cases
+    runner = cli._runner(*args)
+    run = runner.run
+
+    def checked(task):
+        if task.index == die:
+            os._exit(1)
+        if task.index == fail:
+            raise RuntimeError("no luck")
+        return run(task)
+
+    runner.run = checked
+    return runner

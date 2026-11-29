@@ -2,6 +2,7 @@
 steps, one by one or as SLURM jobs."""
 
 import argparse
+import functools
 import json
 import sys
 
@@ -39,6 +40,22 @@ def _shard(text):
     return int(k), int(n)
 
 
+def _workers(text):
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive number")
+    return int(text)
+
+
+def _runner(layers, run_id, name, config_dir):
+    """The runner of a step, from what resolves its run: each process of a pool builds
+    its own."""
+    from pyciam_hpc import stages
+
+    config = cfg.resolve(*layers, config_dir=config_dir)
+    paths = RunPaths(config, run_id)
+    return stages.load(config, paths, paths.step(name))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pyciam-hpc", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -51,6 +68,9 @@ def main(argv=None):
         command.add_argument("step", help="a step name, as plan prints it")
     run.add_argument("--template", action="store_true", help="write the empty store and stop")
     run.add_argument("--shard", type=_shard, default=(0, 1), metavar="K/N", help="default: 0/1")
+    run.add_argument(
+        "--workers", type=_workers, default=1, metavar="N", help="tasks at once, a process each"
+    )
     run.add_argument("--overwrite", action="store_true", help="start the step's stores again")
     jobs = commands.add_parser("jobs", help="write the SLURM jobs of the steps that can run now")
     _layers(jobs)
@@ -58,10 +78,9 @@ def main(argv=None):
     jobs.add_argument("--chain", metavar="ID", help="continue a chain; its gate jobs pass this")
     args = parser.parse_args(argv)
 
+    layers = (args.site, args.project, args.subset, args.overrides, args.scenarios, args.existing)
     try:
-        config = cfg.resolve(
-            args.site, args.project, args.subset, args.overrides, args.scenarios, args.existing
-        )
+        config = cfg.resolve(*layers)
         paths = RunPaths(config, args.run_id or config.hash[:12])
         steps = paths.plan()
         if args.command == "jobs":
@@ -83,8 +102,9 @@ def main(argv=None):
             if args.command == "probe":
                 return _step(args, stages, step)
             manifest.ensure(config, paths)
+            make = functools.partial(_runner, layers, paths.run.name, args.step, cfg.CONFIG_DIR)
             with manifest.record(paths, step.step, argv or sys.argv[1:]) as entry:
-                code = _step(args, stages, step)
+                code = _step(args, stages, step, make, entry)
                 entry["outcome"] = {0: "done", 1: "tasks failed"}.get(code, "refused")
             return code
     except cfg.ConfigError as e:
@@ -118,7 +138,7 @@ def _layer_argv(args, config, paths):
     return [*argv, "--run-id", paths.run.name]
 
 
-def _step(args, stages, step):
+def _step(args, stages, step, make=None, entry=None):
     name = step.step.name
     if isinstance(step, stages.StoreStep):
         if args.command == "probe":
@@ -148,7 +168,7 @@ def _step(args, stages, step):
     tasks = step.shard(k, n)
     print(f"{name}: shard {k}/{n}, {len(tasks)} unfinished tasks")
     try:
-        stages.run_tasks(step, tasks)
+        stages.run_tasks(step, tasks, workers=args.workers, make=make, report=entry)
     except stages.StepError as e:
         print(f"pyciam-hpc: {e}", file=sys.stderr)
         return 1

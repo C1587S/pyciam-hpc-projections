@@ -4,7 +4,7 @@
 uv run pyciam-hpc plan --site rcc --project inequality --scenarios fulladapt
 uv run pyciam-hpc run --site rcc --project inequality sliiders:income-local
 uv run pyciam-hpc run --site rcc --project inequality refa:income-local --template
-uv run pyciam-hpc run --site rcc --project inequality refa:income-local --shard 0/50
+uv run pyciam-hpc run --site rcc --project inequality refa:income-local --shard 0/16 --workers 16
 uv run pyciam-hpc probe --site rcc --project inequality refa:income-local
 uv run pyciam-hpc jobs --site rcc --project inequality
 ```
@@ -29,7 +29,10 @@ Stage 2 steps write a whole store, which appears only once complete. Stages 3 to
 
 - `--template` writes the empty stores and stops;
 - `--shard K/N` runs the unfinished tasks of shard K of N. Shards never share a chunk, so they run at the same time;
-- with neither, the step writes its stores and runs every task.
+- with neither, the step writes its stores and runs every task;
+- `--workers N` runs N tasks at once, each in a process of its own.
+
+Every process gives its numerical libraries one thread, so a job uses one core per process.
 
 ## Completeness
 
@@ -41,7 +44,7 @@ Stage 4 refuses a task whose refA is not written, stage 5 a segment stage 4 has 
 
 The first `run` or `jobs` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
 
-Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits, the image's build record, and the CPU with the instruction sets NumPy uses on it. NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, which shows in the last digits of NPV.
+Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits, the image's build record, and the CPU with the instruction sets NumPy uses on it. For a shard it lists the tasks finished and failed, with the median and longest task in seconds (`task_seconds`) and the peak memory of the process that used most (`peak_rss_mb`). NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, which shows in the last digits of NPV.
 
 ## SLURM
 

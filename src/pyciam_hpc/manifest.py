@@ -9,12 +9,14 @@ import itertools
 import json
 import os
 import platform
+import resource
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-from pyciam_hpc import __version__, deflator
+from pyciam_hpc import THREADS, __version__, deflator
 from pyciam_hpc.config import ConfigError
 
 REPO = Path(__file__).resolve().parents[2]
@@ -67,8 +69,9 @@ def image():
 
 
 def machine():
-    """The CPU and the instruction sets NumPy uses on it. Its pow, exp and log kernels
-    differ between them in the last digit, which reaches NPV."""
+    """The CPU, the instruction sets NumPy uses on it, and the threads its libraries are
+    given. NumPy's pow, exp and log kernels differ between instruction sets in the last
+    digit, which reaches NPV."""
     cpu = platform.processor() or platform.machine()
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.is_file():
@@ -77,8 +80,21 @@ def machine():
     try:
         from numpy._core._multiarray_umath import __cpu_features__ as features
     except ImportError:
-        return {"cpu": cpu, "numpy_simd": None}
-    return {"cpu": cpu, "numpy_simd": sorted(name for name, used in features.items() if used)}
+        simd = None
+    else:
+        simd = sorted(name for name, used in features.items() if used)
+    return {
+        "cpu": cpu,
+        "numpy_simd": simd,
+        "threads": {name: os.environ.get(name) for name in THREADS},
+    }
+
+
+def peak_rss():
+    """The most resident memory this process has held, in MB."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # the kernel counts in kilobytes on Linux and in bytes on macOS
+    return round(peak / (2**20 if sys.platform == "darwin" else 2**10))
 
 
 def fingerprint(store):
@@ -161,7 +177,7 @@ def ensure(config, paths):
 @contextlib.contextmanager
 def record(paths, step, command):
     """Write one file for this execution of a step: when, where, with which code, and how
-    it ended. The caller sets outcome in the dict it is given."""
+    it ended. The caller sets outcome in the dict it is given, and what its tasks took."""
     entry = {
         "step": step.name,
         "command": list(command),
@@ -179,6 +195,8 @@ def record(paths, step, command):
         yield entry
     finally:
         entry["finished"], entry["seconds"] = now(), round(time.time() - t0, 1)
+        # of the process that used most, when the tasks ran in several
+        entry["peak_rss_mb"] = max(entry.get("peak_rss_mb", 0), peak_rss())
         folder = paths.records / step.kind / (step.key or "_")
         folder.mkdir(parents=True, exist_ok=True)
         stamp = entry["started"].replace(":", "").replace("-", "")

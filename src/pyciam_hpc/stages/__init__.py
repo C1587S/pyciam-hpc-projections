@@ -5,9 +5,14 @@ whole chunks, so a chunk that exists is a finished one and the unfinished tasks 
 read from the chunk files.
 """
 
+import concurrent.futures
+import multiprocessing
+import statistics
+import sys
 import time
 import traceback
 import warnings
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -15,7 +20,7 @@ from types import MappingProxyType
 import pandas as pd
 import xarray as xr
 
-from pyciam_hpc import probe, zarrio
+from pyciam_hpc import manifest, probe, zarrio
 from pyciam_hpc.config import ConfigError
 
 
@@ -86,32 +91,94 @@ class TaskStep:
         return self.unfinished(self.grid().shard(k, n))
 
 
-def run_tasks(step, tasks, log=print):
-    """Run tasks one after another, reporting each. A failed task does not stop the
-    rest; the failures are raised together at the end."""
-    failed = 0
+def run_tasks(step, tasks, log=print, workers=1, make=None, report=None):
+    """Run tasks, reporting each: one after another in this process, or `workers` at a
+    time, each in a process of its own with the runner make() gives it. A failed task
+    does not stop the rest; the failures are raised together at the end. report, a dict,
+    receives what the tasks took.
+    """
+    if workers > 1 and make is None:
+        raise ValueError("tasks in processes of their own need make, which builds a runner")
+    workers = max(1, min(workers, len(tasks)))
+    results = _pool(make, tasks, workers) if workers > 1 else _serial(step, tasks)
+    failed, seconds, peaks, finished = [], [], [manifest.peak_rss()], []
     started = time.time()
+    for done, (task, outcome, took, peak, trace) in enumerate(results, 1):
+        seconds.append(took)
+        peaks.append(peak)
+        if outcome == "done":
+            finished.append(list(task.index))
+        else:
+            failed.append(list(task.index))
+            if len(failed) <= 2 and trace:
+                print(trace, file=sys.stderr)
+        elapsed = time.time() - started
+        left = elapsed / done * (len(tasks) - done)
+        log(
+            f"{done}/{len(tasks)} task {task.index} {outcome} in {took:.0f} s, {peak} MB"
+            f" | {elapsed / 60:.1f} min, about {left / 60:.0f} min left"
+        )
+    if report is not None:
+        report["workers"] = workers
+        report["tasks"] = {"done": finished, "failed": failed}
+        if seconds:
+            report["task_seconds"] = {
+                "median": round(statistics.median(seconds), 1),
+                "max": round(max(seconds), 1),
+            }
+        report["peak_rss_mb"] = max(peaks)
+    if failed:
+        raise StepError(f"{step.step.name}: {len(failed)} of {len(tasks)} tasks failed")
+
+
+def _attempt(step, task):
+    """One task: its outcome, its seconds, the process's peak memory so far in MB and,
+    when it failed, the traceback."""
+    t0 = time.time()
+    try:
+        step.run(task)
+        outcome, trace = "done", None
+    except Exception as e:
+        outcome = f"failed: {type(e).__name__}: {str(e)[:300]}"
+        trace = traceback.format_exc()
+    return outcome, time.time() - t0, manifest.peak_rss(), trace
+
+
+def _serial(step, tasks):
     with zarrio.write_empty_chunks(), warnings.catch_warnings():
         # the pinned pyCIAM raises them on every task
         warnings.filterwarnings("ignore", category=FutureWarning, module="pyCIAM")
-        for done, task in enumerate(tasks, 1):
-            t0 = time.time()
+        for task in tasks:
+            yield task, *_attempt(step, task)
+
+
+_RUNNER = None
+
+
+def _start(make):
+    """In a pool process: its own runner, and what _serial sets while tasks run."""
+    global _RUNNER
+    zarrio.write_empty_chunks()
+    warnings.filterwarnings("ignore", category=FutureWarning, module="pyCIAM")
+    _RUNNER = make()
+
+
+def _run(index):
+    return _attempt(_RUNNER, _RUNNER.grid().task(index))
+
+
+def _pool(make, tasks, workers):
+    """Tasks as processes finish them, each process running one at a time."""
+    # spawned, not forked: a fork would copy zarr's event loop without the thread that runs it
+    context = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(workers, context, _start, (make,)) as pool:
+        futures = {pool.submit(_run, task.index): task for task in tasks}
+        for future in concurrent.futures.as_completed(futures):
             try:
-                step.run(task)
-                outcome = "done"
-            except Exception as e:
-                failed += 1
-                outcome = f"failed: {type(e).__name__}: {str(e)[:300]}"
-                if failed <= 2:
-                    traceback.print_exc()
-            elapsed = time.time() - started
-            left = elapsed / done * (len(tasks) - done)
-            log(
-                f"{done}/{len(tasks)} task {task.index} {outcome} in {time.time() - t0:.0f} s"
-                f" | {elapsed / 60:.1f} min, about {left / 60:.0f} min left"
-            )
-    if failed:
-        raise StepError(f"{step.step.name}: {failed} of {len(tasks)} tasks failed")
+                yield futures[future], *future.result()
+            # a process that dies, out of memory for one, takes the pool's other tasks with it
+            except BrokenProcessPool as e:
+                yield futures[future], f"failed: {type(e).__name__}: {str(e)[:300]}", 0.0, 0, None
 
 
 def params(config):

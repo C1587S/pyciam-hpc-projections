@@ -1,3 +1,7 @@
+import json
+import subprocess
+import sys
+
 import pytest
 from conftest import OVERRIDES
 
@@ -42,9 +46,31 @@ def test_run_and_probe_a_chain_of_steps(run, model, capsys):
     assert step(run, "probe", calc) == 0
     assert step(run, "run", calc, "--overwrite") == 2
     assert step(run, "run", calc.replace("calc", "optimize")) == 0
-    assert step(run, "run", calc.replace("calc", "aggregate")) == 0
+    # two tasks at once, each in a process of its own
+    assert step(run, "run", calc.replace("calc", "aggregate"), "--workers", "2") == 0
     assert step(run, "probe", calc.replace("calc", "aggregate")) == 0
+    (record,) = (run().records / "aggregate" / "income-local.climate-local").glob("*.json")
+    entry = json.loads(record.read_text())
+    assert entry["workers"] == 2 and sorted(entry["tasks"]["done"]) == [[0], [1]]
+    assert entry["tasks"]["failed"] == [] and entry["peak_rss_mb"] > 0
+    assert entry["task_seconds"]["max"] >= entry["task_seconds"]["median"]
     capsys.readouterr()
+
+
+def test_tasks_run_at_once_when_the_package_runs_as_a_module(run, model, tmp_path, capsys):
+    scenario = "income-local.climate-local"
+    for name in ("sliiders", "sliiders-seg", "refa", f"calc:{scenario}", f"optimize:{scenario}"):
+        assert step(run, "run", name if ":" in name else f"{name}:income-local") == 0
+    capsys.readouterr()
+    # as a job runs it: the same run, through the local site
+    argv = [sys.executable, "-m", "pyciam_hpc", "run", "--site", "local", "--project", "inequality"]
+    roots = [f'site.roots.cil="{tmp_path}/cil"', f'site.roots.work="{tmp_path}/work"']
+    for override in [*OVERRIDES, *roots]:
+        argv += ["--set", override]
+    argv += ["--scenarios", "fulladapt", "--run-id", "r1", f"aggregate:{scenario}"]
+    done = subprocess.run([*argv, "--workers", "2"], check=False, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert "shard 0/1, 2 unfinished tasks" in done.stdout and done.stdout.count(" done in ") == 2
 
 
 def test_run_refuses_what_does_not_run(run, capsys):
@@ -55,6 +81,9 @@ def test_run_refuses_what_does_not_run(run, capsys):
     with pytest.raises(SystemExit):
         step(run, "run", "sliiders:income-local", "--shard", "2/2")
     assert "'2/2' is not K/N with K below N" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        step(run, "run", "sliiders:income-local", "--workers", "0")
+    assert "'0' is not a positive number" in capsys.readouterr().err
 
 
 def test_plan_tells_existing_results_from_writes(capsys):

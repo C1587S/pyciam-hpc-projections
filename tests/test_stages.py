@@ -1,17 +1,22 @@
+import functools
+
 import numpy as np
 import pytest
 import xarray as xr
 from conftest import (
+    OVERRIDES,
     REGIONS,
     SAMPLES,
     SCENARIOS,
     SEG_IRS,
     SEGS,
     npv_value,
+    pool_runner,
     refa_value,
     write_v3,
 )
 
+from pyciam_hpc import config as cfg
 from pyciam_hpc import deflator, stages
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
@@ -126,6 +131,64 @@ def test_refa_is_written_in_whole_chunks_by_pyciam(run, model):
     assert refa.dims == ("sample", "seg") and refa.dtype == "float64"
     assert float(refa.sel(seg="seg_00003", sample=4)) == refa_value("seg_00003", 4)
     assert probe(runner.store, "refA").complete
+
+
+def pool(name, **kwargs):
+    """What builds the runner of a step in each process of a pool."""
+    layers = ("test", "inequality", None, OVERRIDES, ["fulladapt"], [])
+    return functools.partial(pool_runner, layers, "r1", name, cfg.CONFIG_DIR, **kwargs)
+
+
+def test_tasks_run_at_once_in_processes_of_their_own(run, model):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    runner = step(paths, "refa")
+    runner.prepare()
+    lines, report = [], {}
+    make = pool("refa:income-local")
+    stages.run_tasks(runner, runner.unfinished(), lines.append, workers=3, make=make, report=report)
+    assert not runner.unfinished() and probe(runner.store, "refA").complete
+    refa = xr.open_zarr(runner.store, chunks=None).refA
+    assert float(refa.sel(seg="seg_00003", sample=4)) == refa_value("seg_00003", 4)
+    assert len(lines) == 4 and all(" done in " in line and " MB | " in line for line in lines)
+    assert report["workers"] == 3 and report["peak_rss_mb"] > 0
+    assert sorted(report["tasks"]["done"]) == [[0, 0], [0, 1], [1, 0], [1, 1]]
+    assert report["tasks"]["failed"] == []
+    assert report["task_seconds"]["max"] >= report["task_seconds"]["median"] >= 0
+    with pytest.raises(ValueError, match="need make"):
+        stages.run_tasks(runner, runner.grid().tasks(), workers=2)
+
+
+def test_a_task_that_fails_in_a_process_leaves_the_others_to_finish(run, model, capsys):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    runner = step(paths, "refa")
+    runner.prepare()
+    report = {}
+    make = pool("refa:income-local", fail=(1, 0))
+    with pytest.raises(stages.StepError, match="1 of 4 tasks failed"):
+        stages.run_tasks(runner, runner.unfinished(), lambda _: None, 2, make, report)
+    assert [t.index for t in runner.unfinished()] == [(1, 0)]
+    assert report["tasks"]["failed"] == [[1, 0]] and len(report["tasks"]["done"]) == 3
+    assert "RuntimeError: no luck" in capsys.readouterr().err
+
+
+def test_a_process_that_dies_fails_the_tasks_still_to_run(run, model):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    runner = step(paths, "refa")
+    runner.prepare()
+    lines, report = [], {}
+    make = pool("refa:income-local", die=(0, 0))
+    with pytest.raises(stages.StepError, match="of 4 tasks failed"):
+        stages.run_tasks(runner, runner.unfinished(), lines.append, 2, make, report)
+    assert any("failed: BrokenProcessPool" in line for line in lines)
+    assert [0, 0] in report["tasks"]["failed"]
+    # what is left runs again, as a later job would run it
+    left = runner.unfinished()
+    assert runner.grid().task((0, 0)) in left
+    stages.run_tasks(runner, left, lambda _: None, 2, pool("refa:income-local"))
+    assert not runner.unfinished()
 
 
 def test_calc_keeps_the_output_years_of_the_solve_cases(run, model):
