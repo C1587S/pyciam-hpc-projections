@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import xarray as xr
 import zarr
+from conftest import write_v3
 
 from pyciam_hpc import zarrio
 from pyciam_hpc.probe import probe
@@ -124,3 +125,52 @@ def test_a_whole_store_is_placed_complete(tmp_path, monkeypatch):
         zarrio.write_store(ds, path)
     zarrio.write_store(ds.isel(seg_ir=slice(2)), path, overwrite=True)
     assert xr.open_zarr(path, chunks=None).sizes["seg_ir"] == 2
+
+
+@pytest.fixture
+def v3(tmp_path):
+    """A zarr v3 store with variable-length strings, chunked unlike the stores written here."""
+    ds = xr.Dataset(
+        {
+            "costs": (("seg_ir", "sample"), np.arange(30, dtype="float64").reshape(5, 6)),
+            "n": ("seg_ir", np.zeros(5, "int64")),
+            "seg": ("seg_ir", np.array([s[:5] for s in SEGS], dtype=object)),
+        },
+        coords={
+            "seg_ir": np.array(SEGS, dtype=object),
+            "sample": range(6),
+            "ssp": ("ssp", np.array(["SSP2", "SSP3"], dtype=object)),
+        },
+    )
+    path = tmp_path / "v3.zarr"
+    write_v3(ds, path, encoding={"costs": {"chunks": (5, 4)}})
+    assert (path / "zarr.json").is_file() and (path / "costs" / "c" / "0" / "1").is_file()
+    return xr.open_zarr(path, chunks=None)
+
+
+def test_a_zarr_v3_input_is_written_as_v2(v3, tmp_path):
+    assert "serializer" in v3.costs.encoding and v3.seg_ir.dtype.kind in "OT"
+    zarrio.write_store(v3, tmp_path / "v2.zarr")
+    assert (tmp_path / "v2.zarr" / ".zgroup").is_file()
+    assert not list((tmp_path / "v2.zarr").rglob("zarr.json"))
+    out = xr.open_zarr(tmp_path / "v2.zarr", chunks=None)
+    assert set(out.variables) == set(v3.variables)
+    for name in v3.variables:
+        np.testing.assert_array_equal(
+            zarrio.strings(out[name].values), zarrio.strings(v3[name].values)
+        )
+    assert out.seg_ir.dtype.kind == "U" and out.ssp.dtype.kind == "U"
+    assert out.costs.dtype == "float64" and probe(tmp_path / "v2.zarr", "n").complete
+    # a template made from what a v3 store gave
+    zarrio.write_template(v3.chunk({"seg_ir": 2, "sample": 3}), tmp_path / "t.zarr")
+    assert (tmp_path / "t.zarr" / "costs" / ".zarray").is_file()
+    assert len(probe(tmp_path / "t.zarr", "costs").missing) == 3 * 2
+
+
+def test_a_region_takes_data_read_from_a_zarr_v3_store(v3, store):
+    block = v3[["costs"]].isel(seg_ir=slice(0, 2), sample=slice(0, 3)).expand_dims(case=["a", "b"])
+    assert block.costs.encoding["chunks"] == (5, 4)
+    zarrio.write_region(block, store)
+    assert (0, 0, 0) not in probe(store, "costs").missing
+    costs = xr.open_zarr(store, chunks=None).costs
+    np.testing.assert_array_equal(costs.sel(case="b").isel(seg_ir=1, sample=slice(0, 3)), [6, 7, 8])

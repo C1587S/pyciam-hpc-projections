@@ -1,7 +1,16 @@
 import numpy as np
 import pytest
 import xarray as xr
-from conftest import REGIONS, SAMPLES, SCENARIOS, SEG_IRS, SEGS, npv_value, refa_value
+from conftest import (
+    REGIONS,
+    SAMPLES,
+    SCENARIOS,
+    SEG_IRS,
+    SEGS,
+    npv_value,
+    refa_value,
+    write_v3,
+)
 
 from pyciam_hpc import deflator, stages
 from pyciam_hpc.config import ConfigError
@@ -31,13 +40,15 @@ def run_all(paths, upto="aggregate"):
 
 def test_local_income_store_keeps_values_and_renames_exposure(run):
     paths = run()
-    step(paths, "sliiders").run()
+    runner = step(paths, "sliiders")
+    runner.run()
     source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
     ir = xr.open_zarr(paths.ir_store(paths.config.scenarios[0]), chunks=None)
     assert {"K_2019", "pop_2019"} <= set(ir.data_vars) and "K_2014" not in ir.data_vars
     xr.testing.assert_identical(ir.rho, source.rho)
     xr.testing.assert_identical(ir.vsl, source.vsl)
-    assert ir.seg_ir.dtype.kind == "U"
+    assert ir.seg_ir.dtype.kind == "U" and (paths.input("sliiders_ir") / "zarr.json").is_file()
+    assert (runner.store / ".zgroup").is_file() and not list(runner.store.rglob("zarr.json"))
     np.testing.assert_array_equal(ir.pop_2019.values, source.pop_2014.values)
 
 
@@ -84,7 +95,7 @@ def test_vsl_from_the_store_needs_one(run):
     paths = run()
     source = paths.input("sliiders_ir")
     ds = xr.open_zarr(source, chunks=None).load().drop_vars("vsl")
-    ds.to_zarr(source, mode="w", zarr_format=2)
+    write_v3(ds, source, mode="w")
     with pytest.raises(ConfigError, match="has no vsl"):
         step(paths, "sliiders").run()
 

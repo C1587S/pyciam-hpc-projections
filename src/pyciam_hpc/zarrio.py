@@ -41,30 +41,34 @@ def template(coords, chunks, variables):
 
 def write_template(ds, path, overwrite=False):
     """Write a template's coordinates and metadata; no data chunk is written."""
-    _place(path, overwrite, lambda tmp: ds.to_zarr(tmp, compute=False, zarr_format=ZARR_FORMAT))
+    _place(ds, path, overwrite, compute=False)
 
 
 def write_store(ds, path, overwrite=False):
     """Write a whole dataset, every chunk included, with string coordinates as fixed-width
     unicode."""
-    ds = ds.copy()
-    for name, var in ds.variables.items():
-        var.encoding.clear()
-        if name in ds.coords and var.dtype.kind in "OT":
-            ds[name] = (var.dims, strings(var.values))
+    fixed = {
+        name: (var.dims, strings(var.values))
+        for name, var in ds.coords.items()
+        if var.dtype.kind in "OT"
+    }
     with write_empty_chunks():
-        _place(path, overwrite, lambda tmp: ds.to_zarr(tmp, zarr_format=ZARR_FORMAT))
+        _place(ds.assign_coords(fixed), path, overwrite)
 
 
-def _place(path, overwrite, write):
-    """Write next to path and rename, so a store that exists at path is whole."""
+def _place(ds, path, overwrite, **kwargs):
+    """Write next to path and rename, so a store that exists at path is whole.
+
+    Nothing is kept of the encoding the dataset was read with: a zarr v3 input carries
+    codecs that a v2 store cannot take.
+    """
     path = Path(path)
     if path.exists() and not overwrite:
         raise FileExistsError(f"{path} exists")
     tmp = path.with_name(path.name + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    write(tmp)
+    ds.drop_encoding().to_zarr(tmp, zarr_format=ZARR_FORMAT, **kwargs)
     if path.exists():
         shutil.rmtree(path)
     os.rename(tmp, path)
@@ -107,7 +111,8 @@ def write_region(ds, path):
                     f"{name}: {dim} {r.start}:{r.stop} does not cover whole chunks of {chunk}"
                 )
         out[name] = var.transpose(*target.dims).astype(target.dtype)
-    out.drop_vars(out.coords).to_zarr(
+    # the store's own encoding applies, not the one the data was read with
+    out.drop_vars(out.coords).drop_encoding().to_zarr(
         path, region={d: region[d] for d in out.dims}, mode="r+", write_empty_chunks=True
     )
     return region

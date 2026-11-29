@@ -1,6 +1,7 @@
 """A run on small synthetic stores, with pyCIAM's model calls replaced by arithmetic."""
 
 import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -26,6 +27,14 @@ OVERRIDES = [
     "chunks.sample=3",
     "chunks.optimize_sample=6",
 ]
+
+
+def write_v3(ds, path, **kwargs):
+    """Write a zarr v3 store with consolidated metadata, as the input stores are."""
+    with warnings.catch_warnings():
+        # zarr notes that consolidated metadata is not in the v3 specification
+        warnings.simplefilter("ignore")
+        ds.to_zarr(path, zarr_format=3, **kwargs)
 
 
 def sliiders_ir(rng):
@@ -108,7 +117,8 @@ work = "{tmp_path}/work"
 
     paths = make()
     rng = np.random.default_rng(0)
-    sliiders_ir(rng).to_zarr(paths.input("sliiders_ir"), zarr_format=2)
+    # zarr v3 with variable-length strings, as the input store is
+    write_v3(sliiders_ir(rng), paths.input("sliiders_ir"))
     slr = xr.Dataset(
         {"lsl_msl05": (("scenario", "sample"), rng.uniform(0, 1, (2, len(SAMPLES))))},
         coords={"scenario": np.array(SCENARIOS, dtype=object), "sample": SAMPLES},
@@ -116,7 +126,7 @@ work = "{tmp_path}/work"
     slr.to_zarr(paths.slr("local"), zarr_format=2)
     slr.to_zarr(paths.slr("global"), zarr_format=2)
     for name in ("surge_lookup_seg", "surge_lookup_seg_ir"):
-        xr.Dataset({"x": ("a", [1.0])}).to_zarr(paths.input(name), zarr_format=2)
+        write_v3(xr.Dataset({"x": ("a", [1.0])}), paths.input(name))
     xr.Dataset(coords={"gadmid": [1, 3]}).to_zarr(paths.input("coastal_gadmids"), zarr_format=2)
     return make
 
