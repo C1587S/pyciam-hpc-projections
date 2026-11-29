@@ -1,4 +1,4 @@
-"""pyciam-hpc: resolve a run's configuration and show where it reads and writes."""
+"""pyciam-hpc: resolve a run's configuration, show where it reads and writes, and run its steps."""
 
 import argparse
 import json
@@ -19,9 +19,23 @@ def _layers(parser):
         default=[],
         metavar="KEY=VALUE",
         dest="overrides",
-        help="override one key the config files set, e.g. slr.samples_per_workflow=5",
+        help="override one key the config files set, e.g. chunks.sample=50",
+    )
+    parser.add_argument(
+        "--existing",
+        action="append",
+        default=[],
+        metavar="STEP=PATH",
+        help="use the store at PATH as the result of STEP instead of running it",
     )
     parser.add_argument("--run-id", help="default: the first 12 characters of the config hash")
+
+
+def _shard(text):
+    k, sep, n = text.partition("/")
+    if not sep or not k.isdigit() or not n.isdigit() or not int(k) < int(n):
+        raise argparse.ArgumentTypeError(f"{text!r} is not K/N with K below N")
+    return int(k), int(n)
 
 
 def main(argv=None):
@@ -29,12 +43,26 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     _layers(commands.add_parser("resolve", help="print the resolved config and its hash"))
     _layers(commands.add_parser("plan", help="print what each stage reads and writes"))
+    run = commands.add_parser("run", help="run one step, or one shard of its tasks")
+    probe = commands.add_parser("probe", help="count a step's unfinished tasks; exit 1 if any")
+    for command in (run, probe):
+        _layers(command)
+        command.add_argument("step", help="a step name, as plan prints it")
+    run.add_argument("--template", action="store_true", help="write the empty store and stop")
+    run.add_argument("--shard", type=_shard, default=(0, 1), metavar="K/N", help="default: 0/1")
+    run.add_argument("--overwrite", action="store_true", help="start the step's stores again")
     args = parser.parse_args(argv)
 
     try:
-        config = cfg.resolve(args.site, args.project, args.subset, args.overrides, args.scenarios)
+        config = cfg.resolve(
+            args.site, args.project, args.subset, args.overrides, args.scenarios, args.existing
+        )
         paths = RunPaths(config, args.run_id or config.hash[:12])
         steps = paths.plan()
+        if args.command in ("run", "probe"):
+            from pyciam_hpc import stages
+
+            return _step(args, stages, stages.load(config, paths, paths.step(args.step)))
     except cfg.ConfigError as e:
         print(f"pyciam-hpc: {e}", file=sys.stderr)
         return 2
@@ -50,7 +78,44 @@ def main(argv=None):
         for name, path in step.reads.items():
             print(f"  reads  {name}: {path}")
         for name, path in step.writes.items():
-            print(f"  writes {name}: {path}")
+            print(f"  {'exists' if step.existing else 'writes'} {name}: {path}")
+    return 0
+
+
+def _step(args, stages, step):
+    name = step.step.name
+    if isinstance(step, stages.StoreStep):
+        if args.command == "probe":
+            print(f"{name}: {'written' if step.done() else 'not written'}")
+            return 0 if step.done() else 1
+        if step.done() and not args.overwrite:
+            print(f"{name}: {step.store} exists")
+            return 0
+        step.run(args.overwrite)
+        print(f"{name}: wrote {step.store}")
+        return 0
+
+    if args.command == "probe":
+        unfinished, total = step.unfinished(), len(step.grid())
+        print(f"{name}: {len(unfinished)} of {total} tasks unfinished")
+        return 1 if unfinished else 0
+    k, n = args.shard
+    missing = [str(path) for path in step.templates() if not path.exists()]
+    # the elements of an array would each write the stores, and each start them again
+    if not args.template and (args.overwrite or (missing and n > 1)):
+        print(f"pyciam-hpc: {name}: write its stores first, with --template", file=sys.stderr)
+        return 2
+    step.prepare(args.overwrite)
+    if args.template:
+        print(f"{name}: stores ready")
+        return 0
+    tasks = step.shard(k, n)
+    print(f"{name}: shard {k}/{n}, {len(tasks)} unfinished tasks")
+    try:
+        stages.run_tasks(step, tasks)
+    except stages.StepError as e:
+        print(f"pyciam-hpc: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
