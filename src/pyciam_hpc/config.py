@@ -45,22 +45,24 @@ class Roots:
 @dataclass(frozen=True)
 class Job:
     """What a step's jobs ask for. task_seconds is the time of one task, a store step being
-    one task; shards is the size of a task step's array."""
+    one task; shards is the size of a task step's array; cpus is the tasks an element runs
+    at once, each in a process with a core and mem of its own."""
 
     task_seconds: int
     mem: str
     shards: int = 1
+    cpus: int = 1
 
 
 @dataclass(frozen=True)
 class Slurm:
-    """How a site runs steps as SLURM jobs. The first partition is the default; command
-    runs the package and may name the roots, {repo} and {image}."""
+    """How a site runs steps as SLURM jobs. partitions gives the cores an array may hold
+    at once on each, the first being the default; command runs the package and may name
+    the roots, {repo} and {image}."""
 
     account: str
-    partitions: tuple[str, ...]
+    partitions: typing.Mapping[str, int]
     rounds: int
-    concurrent: int
     setup: str
     command: str
     images: typing.Mapping[str, str]
@@ -226,11 +228,13 @@ def _check(config):
 def _check_slurm(slurm):
     if not slurm.account or not slurm.partitions:
         raise ConfigError("site.slurm: account and partitions must not be empty")
-    if slurm.rounds < 1 or slurm.concurrent < 0:
-        raise ConfigError("site.slurm: rounds must be positive and concurrent not negative")
+    if slurm.rounds < 1 or min(slurm.partitions.values()) < 1:
+        raise ConfigError("site.slurm: rounds and the cores of each partition must be positive")
     for kind, job in slurm.jobs.items():
-        if job.task_seconds < 1 or job.shards < 1:
-            raise ConfigError(f"site.slurm.jobs.{kind}: task_seconds and shards must be positive")
+        if min(job.task_seconds, job.shards, job.cpus) < 1:
+            raise ConfigError(
+                f"site.slurm.jobs.{kind}: task_seconds, shards and cpus must be positive"
+            )
         if not MEMORY.fullmatch(job.mem):
             raise ConfigError(f"site.slurm.jobs.{kind}.mem = {job.mem!r} is not like 4G or 500M")
 

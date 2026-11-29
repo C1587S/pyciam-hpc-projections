@@ -51,16 +51,18 @@ Each `run` also leaves a file under `records/<step>/` with its command, times, o
 ```bash
 python -m pyciam_hpc jobs --site rcc --project inequality --scenarios fulladapt
 bash <run>/slurm/<chain>/wave-01/submit.sh
-python -m pyciam_hpc jobs --site rcc --project inequality --partition caslake
+python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,caslake
 ```
 
 `jobs` runs in the image, where there is no `sbatch`: it writes job scripts under `<run>/slurm/<chain>/` and prints the command that submits them. Nothing is submitted before that command runs.
 
-A wave holds the unfinished steps whose inputs are finished: one job for a stage 2 step; for a later step a job that writes its stores, if they are missing, and an array with one element per shard that has unfinished tasks. The wave's last job, the gate, starts when the others end, whatever their outcome. It writes the next wave and submits it. The chain ends when every step is finished, and the gate fails when a step is still unfinished after `rounds` submissions. One chain at a time per run folder.
+A wave holds the unfinished steps whose inputs are finished: one job for a stage 2 step; for a later step a job that writes its stores, if they are missing, and an array with one element per shard that has unfinished tasks, which runs `cpus` of them at once. The wave's last job, the gate, starts when the others end, whatever their outcome. It writes the next wave and submits it. The chain ends when every step is finished, and the gate fails when a step is still unfinished after `rounds` submissions. One chain at a time per run folder.
 
 Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run>/logs/<chain>/`.
 
-The site file's `[slurm]` sets the account, the partitions (`--partition` takes one of them; the first is the default), `rounds`, `concurrent` (elements of an array running at once), the command that runs the package, and the image of each engine. `[slurm.jobs]` gives each kind of step its memory, its `shards` and `task_seconds`, the time of one task: a job asks for twice the time of its tasks plus ten minutes. Each task logs its seconds.
+The site file's `[slurm]` sets the account, `rounds`, the command that runs the package, and the image of each engine. `[slurm.partitions]` gives each partition the cores an array may hold at once. `--partition` takes one or several of them, and the first is the default; with several, as in `cil,amd`, SLURM starts each job where it can start first.
+
+`[slurm.jobs]` gives each kind of step `task_seconds`, the time of one task, its `shards`, and `cpus` and `mem`: an element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. The records give the numbers to set them from.
 
 ## In the image
 

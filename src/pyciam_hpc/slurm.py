@@ -1,9 +1,10 @@
 """SLURM jobs for the steps of a run, in waves that a gate job chains.
 
-A wave holds the steps whose inputs are finished. Its gate runs when the wave's jobs end,
-writes the next wave and submits it, until every step is finished or one is still
-unfinished after its rounds. sbatch runs outside the image, so the package writes the
-scripts and a shell script submits them.
+A wave holds the steps whose inputs are finished: a job for a store step, an array for a
+task step, each element running its shard's tasks a few at a time in processes of their
+own. Its gate runs when the wave's jobs end, writes the next wave and submits it, until
+every step is finished or one is still unfinished after its rounds. sbatch runs outside
+the image, so the package writes the scripts and a shell script submits them.
 """
 
 import collections
@@ -83,9 +84,10 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     """Write the next wave of a chain, a new one if none is given, and return the script
     that submits it; None when every step is finished."""
     slurm = _settings(config)
-    partition = partition or slurm.partitions[0]
-    if partition not in slurm.partitions:
-        raise ConfigError(f"partition {partition!r} is not one of {', '.join(slurm.partitions)}")
+    partition = partition or next(iter(slurm.partitions))
+    for name in partition.split(","):
+        if name not in slurm.partitions:
+            raise ConfigError(f"partition {name!r} is not one of {', '.join(slurm.partitions)}")
     chain = chain or datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     if not RUN_ID.fullmatch(chain):
         raise ConfigError(f"chain {chain!r}: letters, digits, '.', '_' and '-' only")
@@ -121,6 +123,8 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
         (wave / f"{work.file}.sbatch").write_text(render.step(work))
         submit += [_sbatch(f"{after}{work.file}.sbatch", name)]
         size = f"{len(work.elements)} of {work.n} shards" if work.elements else "1 job"
+        cpus = render.cpus(work)
+        size += f" of {cpus} cores" if cpus > 1 else ""
         log(f"  {work.step.name}: {work.left} of {work.total} tasks, {size}")
     (wave / "gate.sbatch").write_text(render.gate(folder, len(waves) + 1))
     submit += [_sbatch('--dependency=afterany:$(IFS=:; echo "${ids[*]}") gate.sbatch', "gate")]
@@ -143,6 +147,11 @@ def _sbatch(arguments, label):
         f"id=$(sbatch --parsable {arguments}); id=${{id%%;*}}; "
         f'ids+=("$id"); echo "$id" {label} | tee -a jobs.txt'
     )
+
+
+def memory(mem, cpus):
+    """The memory of a job whose processes, one per core, each take mem."""
+    return f"{int(mem[:-1]) * cpus}{mem[-1]}"
 
 
 def limit(seconds):
@@ -170,25 +179,28 @@ class _Render:
 
     def __init__(self, config, paths, slurm, partition, chain, layers):
         self.paths, self.slurm, self.partition, self.chain = paths, slurm, partition, chain
+        self.cores = sum(slurm.partitions[name] for name in set(partition.split(",")))
         self.layers = shlex.join(layers)
         if config.engine not in slurm.images:
             raise ConfigError(f"site.slurm.images has no {config.engine}")
-        if "gate" not in slurm.jobs:
-            raise ConfigError("site.slurm.jobs has no gate")
+        for name in ("gate", "stores"):
+            if name not in slurm.jobs:
+                raise ConfigError(f"site.slurm.jobs has no {name}")
         values = {name: str(path) for name, path in paths.roots.items()}
         values["repo"] = str(manifest.REPO)
         values["image"] = fill(slurm.images[config.engine], values, "site.slurm.images")
         self.command = fill(slurm.command, values, "site.slurm.command")
 
-    def _script(self, name, job, tasks, log, lines, array=None):
+    def _script(self, name, job, tasks, log, lines, array=None, cpus=1):
+        """A job of `cpus` processes that run `tasks` tasks, one after another each."""
         header = [
             f"--job-name={self.paths.run.name}.{name}",
             f"--account={self.slurm.account}",
             f"--partition={self.partition}",
             "--ntasks=1",
-            "--cpus-per-task=1",
-            f"--mem={job.mem}",
-            f"--time={limit(OVERHEAD + MARGIN * tasks * job.task_seconds)}",
+            f"--cpus-per-task={cpus}",
+            f"--mem={memory(job.mem, cpus)}",
+            f"--time={limit(OVERHEAD + MARGIN * -(-tasks // cpus) * job.task_seconds)}",
             f"--output={self.paths.logs / self.chain / log}",
         ]
         if array:
@@ -215,22 +227,28 @@ class _Render:
         job = self.slurm.jobs[work.step.kind]
         run = f"{self.command} run {self.layers} {shlex.quote(work.step.name)}"
         if stores:
-            return self._script(
-                work.step.kind, job, 1, f"{work.file}.stores-%j.out", [f"{run} --template"]
-            )
+            log = f"{work.file}.stores-%j.out"
+            return self._script("stores", self.slurm.jobs["stores"], 1, log, [f"{run} --template"])
         if not work.elements:
             return self._script(work.step.kind, job, 1, f"{work.file}-%j.out", [run])
-        array = ranges(work.elements)
-        if 0 < self.slurm.concurrent < len(work.elements):
-            array += f"%{self.slurm.concurrent}"
+        cpus = self.cpus(work)
+        array, at_once = ranges(work.elements), max(1, self.cores // cpus)
+        if at_once < len(work.elements):
+            array += f"%{at_once}"
+        run += f" --shard ${{SLURM_ARRAY_TASK_ID}}/{work.n}"
         return self._script(
             work.step.kind,
             job,
             work.tasks,
             f"{work.file}-%A_%a.out",
-            [f"{run} --shard ${{SLURM_ARRAY_TASK_ID}}/{work.n}"],
+            [f"{run} --workers {cpus}" if cpus > 1 else run],
             array,
+            cpus,
         )
+
+    def cpus(self, work):
+        """The cores of each element of a step's array: no more than it has tasks."""
+        return min(self.slurm.jobs[work.step.kind].cpus, work.tasks)
 
     def gate(self, folder, number):
         following = shlex.quote(str(folder / f"wave-{number + 1:02d}" / "submit.sh"))

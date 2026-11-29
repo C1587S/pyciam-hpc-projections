@@ -1,3 +1,4 @@
+import json
 import re
 import shlex
 import subprocess
@@ -10,6 +11,7 @@ from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 
 CALC = "calc:income-local.climate-local"
+AGGREGATE = "aggregate:income-local.climate-local"
 ARRAY = re.compile(r"^#SBATCH --array=([\d,-]+)(%\d+)?$", re.MULTILINE)
 
 
@@ -68,6 +70,7 @@ def test_time_limits_and_array_elements():
     assert slurm.limit(3 * 86400 + 61) == "3-00:02:00"
     assert slurm.ranges([9, 0, 1, 2, 3, 7, 10]) == "0-3,7,9-10"
     assert slurm.ranges([5]) == "5"
+    assert slurm.memory("3G", 16) == "48G" and slurm.memory("500M", 1) == "500M"
 
 
 def test_a_wave_holds_the_steps_whose_inputs_are_finished(run, model):
@@ -108,6 +111,11 @@ def test_a_chain_runs_every_step(run, model, capsys):
     ]
     assert capsys.readouterr().out.endswith("every step is finished\n")
     assert slurm.survey(paths.config, paths) == ([], [])
+    # the last step's element ran its two tasks at once, in two processes
+    records = (paths.records / "aggregate" / scenario).glob("*.json")
+    stores, entry = sorted((json.loads(p.read_text()) for p in records), key=len)
+    assert stores["command"][-1] == "--template" and "workers" not in stores
+    assert entry["workers"] == 2 and sorted(entry["tasks"]["done"]) == [[0], [1]]
     # nothing is left to write
     assert jobs() == 0
     assert len(list(paths.slurm.iterdir())) == 1
@@ -137,7 +145,8 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert f"mkdir -p {paths.outputs}\n" in text
     stores = (wave / "refa_income-local.stores.sbatch").read_text()
     assert "--array" not in stores and stores.endswith(" refa:income-local --template\n")
-    assert "#SBATCH --time=0-00:14:00\n" in stores
+    assert "#SBATCH --job-name=r1.stores\n#" in stores and "#SBATCH --mem=8G\n" in stores
+    assert "#SBATCH --time=0-00:20:00\n" in stores
     gate = (wave / "gate.sbatch").read_text()
     assert "--partition amd --chain c1\n" in gate and "#SBATCH --job-name=r1.gate\n" in gate
     assert (paths.logs / "c1").is_dir()
@@ -233,20 +242,51 @@ def test_a_step_is_submitted_again_for_its_unfinished_shards_until_its_rounds(ru
     assert "refa:income-local: 1 of 4 tasks unfinished" in err
 
 
-def test_arrays_run_a_limited_number_of_elements_at_once(run, model):
+def test_an_array_holds_the_cores_of_its_partitions(run, model, capsys):
     paths = run()
     for kind in ("sliiders", "sliiders-seg"):
         assert cli.main(["run", *layers(), f"{kind}:income-local"]) == 0
     assert cli.main(["run", *layers(), "refa:income-local"]) == 0
+    script = f"{CALC.replace(':', '_')}.sbatch"
     assert jobs("--chain", "c1") == 0
-    text = (paths.slurm / "c1" / "wave-01" / f"{CALC.replace(':', '_')}.sbatch").read_text()
-    # three columns, three shards, two at once
-    assert "#SBATCH --array=0-2%2\n" in text
+    # three columns, three shards of a core each, on the two cores of cil
+    assert "#SBATCH --array=0-2%2\n" in (paths.slurm / "c1" / "wave-01" / script).read_text()
+    assert jobs("--chain", "c2", "--partition", "cil,amd") == 0
+    wave = paths.slurm / "c2" / "wave-01"
+    text = (wave / script).read_text()
+    assert "#SBATCH --partition=cil,amd\n" in text and "#SBATCH --array=0-2\n" in text
+    assert "--partition cil,amd --chain c2\n" in (wave / "gate.sbatch").read_text()
+    # elements of two cores: one at a time on cil
+    capsys.readouterr()
+    assert jobs("--chain", "c3", "--set", "site.slurm.jobs.calc.cpus=2") == 0
+    assert f"{CALC}: 6 of 6 tasks, 3 of 3 shards of 2 cores\n" in capsys.readouterr().out
+    assert "#SBATCH --array=0-2%1\n" in (paths.slurm / "c3" / "wave-01" / script).read_text()
+
+
+def test_an_element_runs_as_many_tasks_at_once_as_it_has_cores(run, model):
+    paths = run()
+    for kind in ("sliiders", "sliiders-seg", "refa", "calc", "optimize"):
+        for step in [s.name for s in paths.plan() if s.kind == kind]:
+            assert cli.main(["run", *layers(), step]) == 0
+    assert jobs("--chain", "c1") == 0
+    wave = paths.slurm / "c1" / "wave-01"
+    text = (wave / f"{AGGREGATE.replace(':', '_')}.sbatch").read_text()
+    # one shard of two tasks, both at once: one round of tasks, with memory for each
+    assert "#SBATCH --cpus-per-task=2\n#SBATCH --mem=64G\n" in text
+    assert f"#SBATCH --time={slurm.limit(600 + 2 * 1 * 900)}\n" in text
+    assert text.endswith(f" {AGGREGATE} --shard ${{SLURM_ARRAY_TASK_ID}}/1 --workers 2\n")
+    # no more cores than an element has tasks
+    (paths.costs_by_case(paths.config.scenarios[0]) / "npv" / "0.0.0.0.0.0").unlink()
+    assert jobs("--chain", "c2", "--set", "site.slurm.jobs.calc.cpus=8") == 0
+    text = (paths.slurm / "c2" / "wave-01" / f"{CALC.replace(':', '_')}.sbatch").read_text()
+    assert "#SBATCH --cpus-per-task=1\n#SBATCH --mem=4G\n" in text and "--workers" not in text
 
 
 def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     run()
     assert jobs("--partition", "caslake") == 2
+    assert "partition 'caslake' is not one of cil, amd" in capsys.readouterr().err
+    assert jobs("--partition", "cil,caslake") == 2
     assert "partition 'caslake' is not one of cil, amd" in capsys.readouterr().err
     assert jobs("--chain", "a/b") == 2
     assert "chain 'a/b'" in capsys.readouterr().err
@@ -264,9 +304,11 @@ def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     ("override", "message"),
     [
         ('site.slurm.jobs.calc.mem="4GB"', "mem = '4GB' is not like 4G or 500M"),
-        ("site.slurm.jobs.calc.shards=0", "task_seconds and shards must be positive"),
-        ("site.slurm.rounds=0", "rounds must be positive"),
-        ("site.slurm.partitions=[]", "account and partitions must not be empty"),
+        ("site.slurm.jobs.calc.shards=0", "task_seconds, shards and cpus must be positive"),
+        ("site.slurm.jobs.calc.cpus=0", "task_seconds, shards and cpus must be positive"),
+        ("site.slurm.rounds=0", "rounds and the cores of each partition must be positive"),
+        ("site.slurm.partitions.amd=0", "the cores of each partition must be positive"),
+        ("site.slurm.partitions={}", "account and partitions must not be empty"),
     ],
 )
 def test_slurm_settings_are_checked(override, message):
@@ -276,9 +318,9 @@ def test_slurm_settings_are_checked(override, message):
 
 def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
     site = cfg.resolve("rcc", "inequality").site.slurm
-    assert site.account == "cil" and site.partitions == ("cil", "amd", "caslake")
+    assert site.account == "cil" and list(site.partitions) == ["cil", "amd", "caslake"]
     assert sorted(site.jobs) == sorted(
-        ["gate", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
+        ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )
     assert site.command.startswith("apptainer exec --cleanenv --bind {cil}:{cil}:ro,")
     assert site.images["inequality"].endswith("-inequality.sif")

@@ -17,28 +17,35 @@ inputs = "{project}/inputs"
 outputs = "{project}/outputs"
 work = "/scratch/midway3/{user}/pyciam-hpc"
 
-# Steps as SLURM jobs. The first partition is the default; command runs the package
-# from the clone in the engine's image.
+# Steps as SLURM jobs. command runs the package from the clone in the engine's image.
 [slurm]
 account = "cil"
-partitions = ["cil", "amd", "caslake"]
 # times a chain submits a step before it stops
 rounds = 3
-# elements of an array running at once
-concurrent = 100
 setup = "module load apptainer"
 command = "apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} --env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 {image} python -u -m pyciam_hpc"
+
+# The cores an array may hold at once on each partition; the first is the default.
+# cil has 2 nodes of 64 cores and 251 GB; amd nodes have 128 cores and 256 GB, without
+# AVX-512; caslake nodes have 48 cores.
+[slurm.partitions]
+cil = 128
+amd = 1024
+caslake = 480
 
 [slurm.images]
 inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"
 
 # task_seconds is the time of one task, a store step being one: a job asks for twice
-# its tasks' time plus ten minutes. shards is the size of a step's array.
+# its tasks' time plus ten minutes. shards is the size of a step's array; an element runs
+# cpus tasks at once, each in a process with a core and mem of its own. stores is the
+# job that writes a task step's empty stores.
 [slurm.jobs]
 gate = { task_seconds = 300, mem = "4G" }
+stores = { task_seconds = 300, mem = "8G" }
 sliiders = { task_seconds = 60, mem = "16G" }
 sliiders-seg = { task_seconds = 60, mem = "16G" }
-refa = { task_seconds = 120, mem = "4G", shards = 100 }
-calc = { task_seconds = 54, mem = "4G", shards = 500 }
-optimize = { task_seconds = 15, mem = "4G", shards = 500 }
+refa = { task_seconds = 120, mem = "3G", shards = 16, cpus = 16 }
+calc = { task_seconds = 54, mem = "3G", shards = 64, cpus = 16 }
+optimize = { task_seconds = 15, mem = "3G", shards = 16, cpus = 16 }
 aggregate = { task_seconds = 900, mem = "32G", shards = 10 }

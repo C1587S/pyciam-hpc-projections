@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A manifest per run folder, and a record of each execution of a step, with the CPU and the instruction sets NumPy uses on it, its tasks, their time and the peak memory.
 - `pyciam-hpc jobs`: the steps that can run as SLURM jobs, in waves chained by a gate job.
 - `pyciam-hpc run --workers N`: the tasks of a shard N at a time, each in a process with one thread.
+- SLURM array elements of several cores, and several partitions in one submission.
 - Inequality image `pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif` in `/project/cil/coastal/pyciam/containers/`, sha256 `24fbd254425309df5ec2a7da3d555e897e484316f59844a2681f123e925d7f74`.
 
 ### Fixed

@@ -107,23 +107,26 @@ work = "{tmp_path}/work"
 
 [slurm]
 account = "cil"
-partitions = ["cil", "amd"]
 rounds = 2
-concurrent = 2
 setup = ""
 command = "pyciam-hpc"
+
+[slurm.partitions]
+cil = 2
+amd = 4
 
 [slurm.images]
 inequality = "{{project}}/containers/test.sif"
 
 [slurm.jobs]
 gate = {{ task_seconds = 300, mem = "4G" }}
+stores = {{ task_seconds = 300, mem = "8G" }}
 sliiders = {{ task_seconds = 60, mem = "16G" }}
 sliiders-seg = {{ task_seconds = 60, mem = "16G" }}
 refa = {{ task_seconds = 120, mem = "4G", shards = 2 }}
-calc = {{ task_seconds = 54, mem = "4G", shards = 3 }}
+calc = {{ task_seconds = 54, mem = "4G", shards = 3, cpus = 1 }}
 optimize = {{ task_seconds = 15, mem = "4G", shards = 500 }}
-aggregate = {{ task_seconds = 900, mem = "32G", shards = 10 }}
+aggregate = {{ task_seconds = 900, mem = "32G", cpus = 2 }}
 """
     )
     (config_dir / "subsets" / "pair.toml").write_text(
