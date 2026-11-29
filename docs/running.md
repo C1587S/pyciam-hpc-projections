@@ -6,9 +6,10 @@ uv run pyciam-hpc run --site rcc --project inequality sliiders:income-local
 uv run pyciam-hpc run --site rcc --project inequality refa:income-local --template
 uv run pyciam-hpc run --site rcc --project inequality refa:income-local --shard 0/50
 uv run pyciam-hpc probe --site rcc --project inequality refa:income-local
+uv run pyciam-hpc jobs --site rcc --project inequality
 ```
 
-`plan` lists the steps in order. `run` and `probe` take a step name and the same layers as `plan`.
+`plan` lists the steps in order. `run` and `probe` take a step name and the same layers as `plan`; `jobs` writes the SLURM jobs of the steps that can run.
 
 ## Steps
 
@@ -38,9 +39,25 @@ Stage 4 refuses a task whose refA is not written, stage 5 a segment stage 4 has 
 
 ## Manifest
 
-The first `run` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
+The first `run` or `jobs` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
 
 Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits, the image's build record, and the CPU with the instruction sets NumPy uses on it. NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, which shows in the last digits of NPV.
+
+## SLURM
+
+```bash
+python -m pyciam_hpc jobs --site rcc --project inequality --scenarios fulladapt
+bash <run>/slurm/<chain>/wave-01/submit.sh
+python -m pyciam_hpc jobs --site rcc --project inequality --partition caslake
+```
+
+`jobs` runs in the image, where there is no `sbatch`: it writes job scripts under `<run>/slurm/<chain>/` and prints the command that submits them. Nothing is submitted before that command runs.
+
+A wave holds the unfinished steps whose inputs are finished: one job for a stage 2 step; for a later step a job that writes its stores, if they are missing, and an array with one element per shard that has unfinished tasks. The wave's last job, the gate, starts when the others end, whatever their outcome. It writes the next wave and submits it. The chain ends when every step is finished, and the gate fails when a step is still unfinished after `rounds` submissions. One chain at a time per run folder.
+
+Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run>/logs/<chain>/`.
+
+The site file's `[slurm]` sets the account, the partitions (`--partition` takes one of them; the first is the default), `rounds`, `concurrent` (elements of an array running at once), the command that runs the package, and the image of each engine. `[slurm.jobs]` gives each kind of step its memory, its `shards` and `task_seconds`, the time of one task: a job asks for twice the time of its tasks plus ten minutes. Each task logs its seconds.
 
 ## In the image
 

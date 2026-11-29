@@ -10,7 +10,7 @@ uv run pyciam-hpc plan --site rcc --project inequality --existing refa:income-lo
 
 Later layers win:
 
-1. `config/sites/<site>.toml`: roots and read-only paths.
+1. `config/sites/<site>.toml`: roots, read-only paths and, under `[slurm]`, how steps run as jobs.
 2. `config/projects/<name>.toml`: engine, scenarios, chunks, dollars, VSL, outputs, inputs, existing results and pyCIAM parameters.
 3. `config/subsets/<name>.toml`, optional: a smaller run, of whole segments and the first samples.
 4. `--scenarios`, `--existing STEP=PATH`, and `--set KEY=VALUE` with VALUE read as TOML.

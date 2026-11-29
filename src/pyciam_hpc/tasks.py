@@ -51,6 +51,11 @@ class TaskGrid:
     def __len__(self):
         return math.prod(self.shape)
 
+    @property
+    def columns(self):
+        """The number of task columns, which is the most shards with a task each."""
+        return self.shape[self._axis]
+
     def task(self, index):
         index = tuple(index)
         if len(index) != len(self.dims) or not all(

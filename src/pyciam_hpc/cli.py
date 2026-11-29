@@ -1,4 +1,5 @@
-"""pyciam-hpc: resolve a run's configuration, show where it reads and writes, and run its steps."""
+"""pyciam-hpc: resolve a run's configuration, show where it reads and writes, and run its
+steps, one by one or as SLURM jobs."""
 
 import argparse
 import json
@@ -51,6 +52,10 @@ def main(argv=None):
     run.add_argument("--template", action="store_true", help="write the empty store and stop")
     run.add_argument("--shard", type=_shard, default=(0, 1), metavar="K/N", help="default: 0/1")
     run.add_argument("--overwrite", action="store_true", help="start the step's stores again")
+    jobs = commands.add_parser("jobs", help="write the SLURM jobs of the steps that can run now")
+    _layers(jobs)
+    jobs.add_argument("--partition", help="default: the site's first")
+    jobs.add_argument("--chain", metavar="ID", help="continue a chain; its gate jobs pass this")
     args = parser.parse_args(argv)
 
     try:
@@ -59,6 +64,18 @@ def main(argv=None):
         )
         paths = RunPaths(config, args.run_id or config.hash[:12])
         steps = paths.plan()
+        if args.command == "jobs":
+            from pyciam_hpc import manifest, slurm
+
+            manifest.ensure(config, paths)
+            try:
+                slurm.write_wave(
+                    config, paths, _layer_argv(args, config, paths), args.partition, args.chain
+                )
+            except slurm.Stopped as e:
+                print(f"pyciam-hpc: {e}", file=sys.stderr)
+                return 1
+            return 0
         if args.command in ("run", "probe"):
             from pyciam_hpc import manifest, stages
 
@@ -87,6 +104,18 @@ def main(argv=None):
         for name, path in step.writes.items():
             print(f"  {'exists' if step.existing else 'writes'} {name}: {path}")
     return 0
+
+
+def _layer_argv(args, config, paths):
+    """The arguments that resolve this run again, in a job."""
+    argv = ["--site", args.site, "--project", args.project]
+    if args.subset:
+        argv += ["--subset", args.subset]
+    argv += ["--scenarios", *(scenario.id for scenario in config.scenarios)]
+    for flag, values in (("--set", args.overrides), ("--existing", args.existing)):
+        for value in values:
+            argv += [flag, value]
+    return [*argv, "--run-id", paths.run.name]
 
 
 def _step(args, stages, step):

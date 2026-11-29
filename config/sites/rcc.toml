@@ -16,3 +16,29 @@ project = "{cil}/coastal/pyciam"
 inputs = "{project}/inputs"
 outputs = "{project}/outputs"
 work = "/scratch/midway3/{user}/pyciam-hpc"
+
+# Steps as SLURM jobs. The first partition is the default; command runs the package
+# from the clone in the engine's image.
+[slurm]
+account = "cil"
+partitions = ["cil", "amd", "caslake"]
+# times a chain submits a step before it stops
+rounds = 3
+# elements of an array running at once
+concurrent = 100
+setup = "module load apptainer"
+command = "apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} --env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 {image} python -u -m pyciam_hpc"
+
+[slurm.images]
+inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"
+
+# task_seconds is the time of one task, a store step being one: a job asks for twice
+# its tasks' time plus ten minutes. shards is the size of a step's array.
+[slurm.jobs]
+gate = { task_seconds = 300, mem = "4G" }
+sliiders = { task_seconds = 60, mem = "16G" }
+sliiders-seg = { task_seconds = 60, mem = "16G" }
+refa = { task_seconds = 120, mem = "4G", shards = 100 }
+calc = { task_seconds = 54, mem = "4G", shards = 500 }
+optimize = { task_seconds = 15, mem = "4G", shards = 500 }
+aggregate = { task_seconds = 900, mem = "32G", shards = 10 }

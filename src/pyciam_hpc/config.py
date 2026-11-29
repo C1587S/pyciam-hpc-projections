@@ -8,7 +8,9 @@ import copy
 import dataclasses
 import hashlib
 import json
+import re
 import tomllib
+import types
 import typing
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,7 @@ VSL_SOURCES = ("store", "income")
 VSL_SCALINGS = ("epa_scaled", "iso", "popavg", "row", "fixed")
 # What the stages support; a run refuses the rest before anything starts.
 SUPPORTED_VSL_SOURCES = ("store",)
+MEMORY = re.compile(r"[1-9]\d*[MG]")
 
 
 class ConfigError(ValueError):
@@ -40,10 +43,36 @@ class Roots:
 
 
 @dataclass(frozen=True)
+class Job:
+    """What a step's jobs ask for. task_seconds is the time of one task, a store step being
+    one task; shards is the size of a task step's array."""
+
+    task_seconds: int
+    mem: str
+    shards: int = 1
+
+
+@dataclass(frozen=True)
+class Slurm:
+    """How a site runs steps as SLURM jobs. The first partition is the default; command
+    runs the package and may name the roots, {repo} and {image}."""
+
+    account: str
+    partitions: tuple[str, ...]
+    rounds: int
+    concurrent: int
+    setup: str
+    command: str
+    images: typing.Mapping[str, str]
+    jobs: typing.Mapping[str, Job]
+
+
+@dataclass(frozen=True)
 class Site:
     name: str
     read_only: tuple[str, ...]
     roots: Roots
+    slurm: Slurm | None = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +219,20 @@ def _check(config):
         raise ConfigError(f"vsl.scaling = {vsl.scaling!r} is not one of {', '.join(VSL_SCALINGS)}")
     if vsl.base <= 0 or vsl.elasticity < 0:
         raise ConfigError("vsl: base must be positive and elasticity not negative")
+    if config.site.slurm:
+        _check_slurm(config.site.slurm)
+
+
+def _check_slurm(slurm):
+    if not slurm.account or not slurm.partitions:
+        raise ConfigError("site.slurm: account and partitions must not be empty")
+    if slurm.rounds < 1 or slurm.concurrent < 0:
+        raise ConfigError("site.slurm: rounds must be positive and concurrent not negative")
+    for kind, job in slurm.jobs.items():
+        if job.task_seconds < 1 or job.shards < 1:
+            raise ConfigError(f"site.slurm.jobs.{kind}: task_seconds and shards must be positive")
+        if not MEMORY.fullmatch(job.mem):
+            raise ConfigError(f"site.slurm.jobs.{kind}.mem = {job.mem!r} is not like 4G or 500M")
 
 
 def _scenarios(texts, project, config_dir):
@@ -277,6 +320,9 @@ def _convert(tp, value, where):
             return value
         return _build(tp, value, where)
     origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is types.UnionType:
+        (tp,) = (a for a in args if a is not type(None))
+        return None if value is None else _convert(tp, value, where)
     if origin is tuple:
         if not isinstance(value, list):
             raise ConfigError(f"{where}: expected a list")

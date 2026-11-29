@@ -168,6 +168,10 @@ class RunPaths:
         return self.run / "logs"
 
     @property
+    def slurm(self):
+        return self.run / "slurm"
+
+    @property
     def stores(self):
         return self.run / "stores"
 
