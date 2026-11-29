@@ -1,0 +1,165 @@
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from pyciam_hpc import config as cfg
+from pyciam_hpc import registry
+from pyciam_hpc.config import ConfigError, Roots
+from pyciam_hpc.paths import RunPaths, expand_roots
+
+
+@pytest.fixture(autouse=True)
+def user(monkeypatch):
+    monkeypatch.setenv("USER", "someone")
+    monkeypatch.setenv("LOGNAME", "someone")
+
+
+def run(site="rcc", scenarios=None, **kwargs):
+    return RunPaths(cfg.resolve(site, "inequality", scenarios=scenarios, **kwargs), "r1")
+
+
+def by_stage(steps):
+    out = {}
+    for step in steps:
+        out.setdefault(step.stage, []).append(step.name)
+    return out
+
+
+def test_rcc_roots():
+    roots = run().roots
+    assert roots["work"] == Path("/scratch/midway3/someone/pyciam-hpc")
+    assert roots["inputs"] == Path("/project/cil/coastal/pyciam/inputs")
+    assert roots["outputs"] == Path("/project/cil/coastal/pyciam/outputs")
+
+
+def test_local_roots_write_only_under_work():
+    paths = run("local")
+    assert paths.roots["work"] == Path.home() / "pyciam-hpc-work"
+    assert paths.outputs.is_relative_to(paths.roots["work"])
+    assert paths.roots["inputs"] == Path("/Volumes/cil/coastal/pyciam/inputs")
+
+
+@pytest.mark.parametrize(
+    "work, message",
+    [
+        ("{nowhere}/w", "unknown placeholder"),
+        ("{outputs}/w", "refer to each other"),
+        ("w", "absolute"),
+    ],
+)
+def test_bad_roots(work, message):
+    roots = Roots(cil="/c", project="{cil}/p", inputs="{project}/i", outputs="{work}/o", work=work)
+    with pytest.raises(ConfigError, match=message):
+        expand_roots(roots)
+
+
+def test_default_plan():
+    paths = run()
+    assert by_stage(paths.plan()) == {
+        1: ["slr", "slr:climate-global"],
+        2: [
+            "sliiders:income-global.weights-coastal_pop_2014",
+            "sliiders:income-local",
+            "sliiders-seg:income-local",
+        ],
+        3: ["refa:income-local"],
+        4: [f"calc:{s.id}" for s in paths.config.scenarios],
+        5: [f"optimize:{s.id}" for s in paths.config.scenarios],
+        6: [f"aggregate:{s.id}" for s in paths.config.scenarios],
+    }
+
+
+def test_fulladapt_alone_needs_no_global_climate_or_global_rho():
+    stages = by_stage(run(scenarios=["fulladapt"]).plan())
+    assert stages[1] == ["slr"]
+    assert stages[2] == ["sliiders:income-local", "sliiders-seg:income-local"]
+
+
+def test_stage_1_builds_from_raw_inputs():
+    paths = run()
+    slr = paths.plan()[0]
+    assert slr.stage == 1
+    assert len(slr.reads) == 2 * 5 * 2 + 1
+    for path in slr.reads.values():
+        assert path.is_relative_to(paths.roots["inputs"] / "legacy" / "ar6")
+    assert dict(slr.writes) == {"slr": paths.stores / "slr" / "climate-local.zarr"}
+
+
+@pytest.mark.parametrize("site", ["rcc", "local"])
+def test_every_read_is_an_input_or_an_earlier_write(site):
+    paths = run(site)
+    written = set()
+    for step in paths.plan():
+        for path in step.reads.values():
+            if path.is_relative_to(paths.run):
+                assert path in written, f"{step.name} reads {path} before any step writes it"
+            else:
+                assert path.is_relative_to(paths.roots["cil"]), path
+        written |= set(step.writes.values())
+
+
+@pytest.mark.parametrize("site", ["rcc", "local"])
+def test_writes_stay_in_the_run_and_its_outputs(site):
+    paths = run(site)
+    for step in paths.plan():
+        for path in step.writes.values():
+            assert path.is_relative_to(paths.run) or path.is_relative_to(paths.outputs)
+            assert not any(path.is_relative_to(r) for r in paths.read_only)
+
+
+def test_every_configured_input_is_read():
+    paths = run()
+    read = {p for step in paths.plan() for p in step.reads.values()}
+    for name, template in paths.config.inputs.items():
+        if "{tlim}" in template:
+            continue
+        assert paths.input(name) in read, name
+    assert all(
+        paths.input("ar6_local", workflow=w, tlim=t) in read
+        for w in paths.config.slr.workflows
+        for t in paths.config.slr.tlim
+    )
+
+
+def test_a_regenerated_refa_gets_its_own_stores():
+    # the stages do not support globaladapt, but its paths resolve
+    globaladapt = registry.load_names(cfg.CONFIG_DIR / "scenarios.toml")["regional-scc"][
+        "globaladapt"
+    ]
+    paths = run()
+    shared = paths.config.scenarios[0]
+    paths.config = dataclasses.replace(paths.config, scenarios=(shared, globaladapt))
+    stages = by_stage(paths.plan())
+    key = globaladapt.income_key
+    assert f"sliiders-seg:{key}" in stages[2]
+    assert stages[3] == [f"refa:{key}", "refa:income-local"]
+    assert paths.refa(globaladapt) != paths.refa(shared)
+
+
+def test_finals_are_named_by_scenario():
+    paths = run()
+    glocal = paths.config.scenarios[1]
+    assert paths.final(glocal).name == f"{glocal.id}.zarr"
+    assert paths.final(glocal, "gadmid_coastal").name == f"{glocal.id}_gadmid_coastal.zarr"
+    with pytest.raises(ValueError):
+        paths.final(glocal, "coastal")
+
+
+def test_writes_are_refused_outside_the_roots():
+    paths = run()
+    for path in (paths.roots["inputs"] / "legacy" / "x.zarr", "/home/someone/x.zarr"):
+        with pytest.raises(ConfigError, match="outside the work and outputs roots"):
+            paths.check_writable(path)
+    # outputs on the read-only mount
+    with pytest.raises(ConfigError, match="read-only"):
+        run("local", overrides=["site.roots.outputs={project}/outputs"])
+    # work on the project space, under the old repositories
+    with pytest.raises(ConfigError, match="read-only"):
+        run(overrides=["site.roots.work={cil}/home_dirs/someone/w"])
+
+
+@pytest.mark.parametrize("run_id", ["", "../up", "a/b", ".hidden"])
+def test_run_ids(run_id):
+    with pytest.raises(ConfigError, match="run id"):
+        RunPaths(cfg.resolve("rcc", "inequality"), run_id)
