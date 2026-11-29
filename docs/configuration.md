@@ -2,7 +2,8 @@
 
 ```bash
 uv run pyciam-hpc plan --site local --project inequality --subset smoke --scenarios fulladapt
-uv run pyciam-hpc resolve --site rcc --project inequality --set slr.samples_per_workflow=5
+uv run pyciam-hpc resolve --site rcc --project inequality --set dollars.output_year=2025
+uv run pyciam-hpc plan --site rcc --project inequality --existing refa:income-local=/path/refa.zarr
 ```
 
 ## Layers
@@ -10,9 +11,9 @@ uv run pyciam-hpc resolve --site rcc --project inequality --set slr.samples_per_
 Later layers win:
 
 1. `config/sites/<site>.toml`: roots and read-only paths.
-2. `config/projects/<name>.toml`: engine, scenarios, SLR, chunks, outputs, inputs and pyCIAM parameters.
-3. `config/subsets/<name>.toml`, optional: a smaller run.
-4. `--scenarios`, and `--set KEY=VALUE` with VALUE read as TOML.
+2. `config/projects/<name>.toml`: engine, scenarios, chunks, dollars, VSL, outputs, inputs, existing results and pyCIAM parameters.
+3. `config/subsets/<name>.toml`, optional: a smaller run, of whole segments and the first samples.
+4. `--scenarios`, `--existing STEP=PATH`, and `--set KEY=VALUE` with VALUE read as TOML.
 
 Unknown keys fail, and `--set` only changes keys the files set. The hash leaves out the site and the scenarios, so a run hashes the same on the laptop and the RCC and can gain scenarios. The default run id is its first 12 characters.
 
@@ -30,6 +31,21 @@ A scenario is one value per axis, written as an id with defaults left out: `inco
 
 `config/scenarios.toml` names the scenarios of earlier runs, per project. Runs take local and global income and climate, coastal_pop_2014 weights, a shared refA and the full method, and refuse any other scenario before anything starts.
 
+## Dollars and VSL
+
+`[dollars]` gives the dollar year of the input store and the one of the finals. Stage 6 multiplies the costs by the ratio of the two years in `data/gdpdef.csv`: the US GDP implicit price deflator (BEA, FRED series [GDPDEF](https://fred.stlouisfed.org/series/GDPDEF), annual averages), the one dscim uses. The finals record the year and the factor in their attributes.
+
+`[vsl]` describes the value of a statistical life: `base` in dollars of `base_year`, `scaling` (epa_scaled, iso, popavg, row or fixed) and `elasticity` to income. With `source = "store"` the stage 2 stores keep the input store's `vsl`, which those keys describe; runs refuse any other source. carleton_mortality_2022 converts its VSL base with the CPI, not this deflator.
+
+## Existing results
+
+```toml
+[existing]
+"slr" = "{project}/references/inequality/legacy-2026-10/slr/ar6-tlim-1000samples.zarr"
+```
+
+A step with an entry does not run: later steps read the store given, and nothing writes to it. Keys are step names as `plan` prints them. `aggregate` takes a table with `final`, `gadmid` and `gadmid_coastal`. Stages 4 and 5 write one store, so an `optimize` entry stands for both.
+
 ## Paths
 
 Stage stores go in `<work>/<project>/<run id>/stores`, named by what decides their contents, so scenarios share what they can:
@@ -40,7 +56,6 @@ sliiders/<income>.zarr                  stage 2
 sliiders-seg/<refa>.zarr                stage 2
 refa/<refa>.zarr                        stage 3
 runs/<scenario id>/costs-by-case.zarr   stages 4 and 5
-runs/<scenario id>/costs-filtered.zarr  stage 6
 ```
 
 Finals go to `<outputs>/<project>/<run id>/<scenario id>.zarr`, plus `_gadmid` and `_gadmid_coastal` views. Writes outside the work and outputs roots, or under a read-only path, are refused.
