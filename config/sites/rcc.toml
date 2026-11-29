@@ -1,0 +1,18 @@
+# Midway3. A root may use {user} and the other roots.
+name = "rcc"
+
+# Nothing is written under these, whatever the roots say.
+read_only = [
+    "{inputs}",
+    "{project}/references",
+    "{project}/containers",
+    "{cil}/gcp",
+    "{cil}/home_dirs",
+]
+
+[roots]
+cil = "/project/cil"
+project = "{cil}/coastal/pyciam"
+inputs = "{project}/inputs"
+outputs = "{project}/outputs"
+work = "/scratch/midway3/{user}/pyciam-hpc"

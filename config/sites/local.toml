@@ -1,0 +1,11 @@
+# A laptop with the RCC's /project/cil mounted at /Volumes/cil, read-only.
+name = "local"
+
+read_only = ["{cil}"]
+
+[roots]
+cil = "/Volumes/cil"
+project = "{cil}/coastal/pyciam"
+inputs = "{project}/inputs"
+outputs = "{work}/outputs"
+work = "~/pyciam-hpc-work"

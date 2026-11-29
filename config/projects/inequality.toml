@@ -1,0 +1,72 @@
+# Inequality paper data: AR6 temperature-limit SLR, 1,000 rank-quantile
+# samples, SSP2-4, 2050 and 2090, by impact region and gadmid.
+project = "inequality"
+engine = "inequality"
+scenarios = ["fulladapt", "glocal", "global"]
+
+[grid]
+seg_var = "seg_ir"
+agg_var = "impact_region"
+mc_dim = "sample"
+
+# The draws per tlim and workflow are reduced to rank quantiles; earlier runs used this seed.
+[slr]
+source = "ar6_tlim"
+tlim = ["tlim1.5", "tlim2.0", "tlim3.0", "tlim4.0", "tlim5.0"]
+workflows = ["wf_1f", "wf_2f"]
+samples_per_workflow = 500
+draws = 20000
+seed = 11222023
+years = [2020, 2100]
+
+[chunks]
+seg = 2
+sample = 100
+refa_seg = 15
+optimize_sample = 250
+
+[output]
+years = [2050, 2090]
+ssps = ["SSP2", "SSP3", "SSP4"]
+cases = ["noAdaptation", "optimalfixed"]
+iam_names = { IIASA = "IIASA GDP", OECD = "OECD Env-Growth" }
+
+# Read-only. {workflow} and {tlim} range over the [slr] lists.
+[inputs]
+ar6_local = "{inputs}/legacy/ar6/gridded/full_sample_workflows/{workflow}/{tlim}win0.25/total-workflow.zarr"
+ar6_global = "{inputs}/legacy/ar6/global/full_sample_workflows/{workflow}/{tlim}win0.25/total-workflow.nc"
+ar6_vlm = "{inputs}/legacy/ar6/gridded/full_sample_components/verticallandmotion-kopp14-verticallandmotion_localsl.zarr"
+sliiders_ir = "{inputs}/legacy/sliiders-ir.zarr"
+surge_lookup_seg = "{inputs}/legacy/surge-lookup/surge-lookup-seg.zarr"
+surge_lookup_seg_ir = "{inputs}/legacy/surge-lookup/surge-lookup-seg-ir.zarr"
+# its gadmids leave out the ~1,500 inland-water regions
+coastal_gadmids = "{cil}/gcp/inequality/coastal/pyCIAM_outputs_inequality_1000_ssp234.zarr"
+
+# pyCIAM's parameters, as in params.json on the checks branch
+[params]
+capmovefactor = 0.1
+democost = 0.05
+depr = 0
+dr = 0.02
+movefactor = 7.6
+# params.json says 0.3; earlier runs read it with pandas.read_json, which gives this
+pcfixedfrac = 0.30000000000000004
+reactive_retreat_factor = 1
+wall_maintcost = 0.02
+wall_width2height = 1.7
+wmaxrate = 0.01
+at_start = [2005, 2010, 2020, 2030, 2040, 2050, 2060, 2070, 2080, 2090]
+model_start = 2005
+slr_0_year = 2005
+npv_start = 2005
+min_coastland_scale = 0.5
+vsl_ypc_mult = 216
+vsl_inc_elast = 0.5
+min_ypc_scale = 0.9
+ypc_scale_denom = 250
+ypc_scale_elast = 0.05
+dmf = "diaz_dmf"
+ddf = "diaz_ddf"
+n_interp_pts_lslr = 100
+n_interp_pts_rhdiff = 100
+refA_scenario_selectors = { ssp = "SSP2", iam = "IIASA" }
