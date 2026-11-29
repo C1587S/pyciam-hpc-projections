@@ -8,6 +8,7 @@ import importlib.metadata
 import itertools
 import json
 import os
+import platform
 import socket
 import subprocess
 import time
@@ -63,6 +64,21 @@ def engine():
 def image():
     """The build record of the image this runs in, if it runs in one."""
     return json.loads(BUILD_INFO.read_text()) if BUILD_INFO.is_file() else None
+
+
+def machine():
+    """The CPU and the instruction sets NumPy uses on it. Its pow, exp and log kernels
+    differ between them in the last digit, which reaches NPV."""
+    cpu = platform.processor() or platform.machine()
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        models = [line for line in cpuinfo.read_text().splitlines() if line[:10] == "model name"]
+        cpu = models[0].partition(":")[2].strip() if models else cpu
+    try:
+        from numpy._core._multiarray_umath import __cpu_features__ as features
+    except ImportError:
+        return {"cpu": cpu, "numpy_simd": None}
+    return {"cpu": cpu, "numpy_simd": sorted(name for name, used in features.items() if used)}
 
 
 def fingerprint(store):
@@ -151,6 +167,7 @@ def record(paths, step, command):
         "command": list(command),
         "started": now(),
         "host": socket.gethostname(),
+        "machine": machine(),
         "slurm": {name: os.environ[name] for name in SLURM if name in os.environ},
         "code": code(),
         "engine": engine(),

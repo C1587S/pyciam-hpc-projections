@@ -40,7 +40,7 @@ Stage 4 refuses a task whose refA is not written, stage 5 a segment stage 4 has 
 
 The first `run` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
 
-Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits and the image's build record.
+Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits, the image's build record, and the CPU with the instruction sets NumPy uses on it. NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, which shows in the last digits of NPV.
 
 ## In the image
 

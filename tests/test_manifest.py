@@ -79,6 +79,7 @@ def test_each_execution_leaves_a_record(run, monkeypatch):
     assert first["step"] == "refa:income-local" and first["slurm"] == {"SLURM_ARRAY_TASK_ID": "7"}
     assert first["engine"]["commit"] and first["engine"]["version"]
     assert first["finished"] >= first["started"] and first["image"] is None
+    assert first["machine"]["cpu"] and "numpy_simd" in first["machine"]
 
 
 def test_releases_run_from_a_clean_clone(monkeypatch):
