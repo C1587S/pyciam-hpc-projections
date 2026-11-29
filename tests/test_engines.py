@@ -1,0 +1,26 @@
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINES = sorted((ROOT / "config" / "engines").glob("*.toml"))
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
+def test_engines_exist():
+    assert ENGINES
+
+
+@pytest.mark.parametrize("path", ENGINES, ids=lambda p: p.stem)
+def test_engine_is_a_pinned_group(path):
+    engine = tomllib.loads(path.read_text())
+    assert engine["name"] == path.stem
+    assert engine["requires"]
+    assert PYPROJECT["dependency-groups"][path.stem] == ["python-ciam"]
+    sources = [
+        s for s in PYPROJECT["tool"]["uv"]["sources"]["python-ciam"] if s.get("group") == path.stem
+    ]
+    assert len(sources) == 1
+    # a branch or tag would move under us; only a full commit pins
+    assert len(sources[0]["rev"]) == 40
