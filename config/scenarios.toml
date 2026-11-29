@@ -1,0 +1,36 @@
+# The names earlier runs used, with the weighting each actually ran with.
+# Scoped per project because "globaladapt" names different runs in each.
+
+[inequality.fulladapt]
+income = "local"
+climate = "local"
+
+# rho averaged over 2000-2014, weighted by observed population below 20 m
+[inequality.glocal]
+aka = ["global_income_local_climate"]
+income = "global"
+climate = "local"
+weights = "coastal_pop_2014"
+
+[inequality.global]
+aka = ["global_income_global_climate"]
+income = "global"
+climate = "global"
+weights = "coastal_pop_2014"
+
+[regional-scc.optimal]
+income = "local"
+climate = "local"
+
+# storm costs rescaled by (1 - mean rho 2000-2014) / (1 - rho), case re-picked
+[regional-scc.fixedadapt]
+income = "own_2000_2014"
+climate = "local"
+method = "rescale"
+
+# rho averaged over 2000-2014, weighted by national 2010 SSP2 IIASA population
+[regional-scc.globaladapt]
+income = "global"
+climate = "local"
+weights = "national_pop_ssp2_iiasa_2010"
+refa = "own"
