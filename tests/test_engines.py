@@ -1,3 +1,4 @@
+import re
 import tomllib
 from pathlib import Path
 
@@ -24,3 +25,12 @@ def test_engine_is_a_pinned_group(path):
     assert len(sources) == 1
     # a branch or tag would move under us; only a full commit pins
     assert len(sources[0]["rev"]) == 40
+
+
+def test_the_inequality_engine_lists_what_the_stages_import():
+    imported = set()
+    for path in (ROOT / "src" / "pyciam_hpc" / "stages").glob("*.py"):
+        for module, names in re.findall(r"from (pyCIAM[\w.]*) import ([\w, ]+)", path.read_text()):
+            imported |= {f"{module}.{name.strip()}" for name in names.split(",")}
+    engine = tomllib.loads((ROOT / "config" / "engines" / "inequality.toml").read_text())
+    assert imported == set(engine["requires"])

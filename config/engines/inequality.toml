@@ -2,15 +2,12 @@
 name = "inequality"
 
 # What the stages take from pyCIAM; container/check_image.py resolves each.
-# save_to_zarr_region exists only in this fork.
 requires = [
     "pyCIAM.constants.CASES",
     "pyCIAM.constants.COSTTYPES",
-    "pyCIAM.io.create_template_dataarray",
-    "pyCIAM.io.save_to_zarr_region",
     "pyCIAM.run.calc_all_cases",
     "pyCIAM.run.get_refA",
-    "pyCIAM.run.optimize_case",
+    "pyCIAM.run.select_optimal_case",
     "pyCIAM.utils.add_attrs_to_result",
     "pyCIAM.utils.collapse_econ_inputs_to_seg",
 ]

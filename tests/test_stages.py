@@ -1,0 +1,260 @@
+import numpy as np
+import pytest
+import xarray as xr
+from conftest import REGIONS, SAMPLES, SCENARIOS, SEG_IRS, SEGS, npv_value, refa_value
+
+from pyciam_hpc import deflator, stages
+from pyciam_hpc.config import ConfigError
+from pyciam_hpc.paths import Step
+from pyciam_hpc.probe import probe
+
+
+def step(paths, kind):
+    """The runner of the run's one step of a kind."""
+    (name,) = [s.name for s in paths.plan() if s.kind == kind and not s.existing]
+    return stages.load(paths.config, paths, paths.step(name))
+
+
+def run_all(paths, upto="aggregate"):
+    for kind in ("sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"):
+        for s in [s for s in paths.plan() if s.kind == kind and not s.existing]:
+            runner = stages.load(paths.config, paths, s)
+            if isinstance(runner, stages.StoreStep):
+                runner.run()
+            else:
+                runner.prepare()
+                stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+                assert not runner.unfinished()
+        if kind == upto:
+            return
+
+
+def test_local_income_store_keeps_values_and_renames_exposure(run):
+    paths = run()
+    step(paths, "sliiders").run()
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    ir = xr.open_zarr(paths.ir_store(paths.config.scenarios[0]), chunks=None)
+    assert {"K_2019", "pop_2019"} <= set(ir.data_vars) and "K_2014" not in ir.data_vars
+    xr.testing.assert_identical(ir.rho, source.rho)
+    xr.testing.assert_identical(ir.vsl, source.vsl)
+    assert ir.seg_ir.dtype.kind == "U"
+    np.testing.assert_array_equal(ir.pop_2019.values, source.pop_2014.values)
+
+
+def test_global_income_store_has_one_rho(run):
+    paths = run(["glocal"])
+    for s in [s for s in paths.plan() if s.kind == "sliiders"]:
+        stages.load(paths.config, paths, s).run()
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    ir = xr.open_zarr(paths.ir_store(paths.config.scenarios[0]), chunks=None)
+    # FRA has no segment, so no weight
+    weights = {"USA": 0.0, "MEX": 0.0, "CAN": 0.0}
+    populations = source.pop_2014.sum("elev").values
+    for country, pop in zip(source.seg_country.values, populations, strict=True):
+        weights[country] += pop
+    mean = source.rho.sel(year=slice(2000, 2014)).mean("year")
+    expected = sum(mean.sel(country=c) * w for c, w in weights.items()) / sum(weights.values())
+    for country in source.country.values:
+        for year in (2000, 2030):
+            np.testing.assert_allclose(ir.rho.sel(country=country, year=year), expected, rtol=1e-12)
+    xr.testing.assert_identical(ir.ypcc, source.ypcc)
+    # the shared refA still collapses from local income
+    assert (
+        paths.ir_store(paths.config.scenarios[0])
+        != paths.step("sliiders-seg:income-local").reads["ir"]
+    )
+
+
+def test_a_store_step_leaves_nothing_half_written(run, monkeypatch):
+    paths = run()
+    runner = step(paths, "sliiders")
+    monkeypatch.setattr(xr.Dataset, "to_zarr", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        runner.run()
+    assert not runner.done() and not runner.store.exists()
+    monkeypatch.undo()
+    runner.run()
+    assert runner.done()
+    with pytest.raises(FileExistsError):
+        runner.run()
+    runner.run(overwrite=True)
+
+
+def test_vsl_from_the_store_needs_one(run):
+    paths = run()
+    source = paths.input("sliiders_ir")
+    ds = xr.open_zarr(source, chunks=None).load().drop_vars("vsl")
+    ds.to_zarr(source, mode="w", zarr_format=2)
+    with pytest.raises(ConfigError, match="has no vsl"):
+        step(paths, "sliiders").run()
+
+
+def test_seg_store_collapses_regions_to_segments(run):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    seg = xr.open_zarr(paths.seg_store(paths.config.scenarios[0]), chunks=None)
+    assert list(seg.seg.values) == sorted(set(SEGS))
+    both = source.pop_2014.isel(seg_ir=[1, 2]).sum("seg_ir")
+    np.testing.assert_allclose(seg.pop_2019.sel(seg="seg_00002"), both)
+    assert "ref_income" in seg.data_vars
+
+
+def test_refa_is_written_in_whole_chunks_by_pyciam(run, model):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    runner = step(paths, "refa")
+    runner.prepare()
+    assert len(runner.unfinished()) == len(runner.grid()) == 2 * 2
+    first = runner.grid().tasks()[0]
+    stages.run_tasks(runner, [first], log=lambda line: None)
+    assert [t.index for t in runner.unfinished()] == [(0, 1), (1, 0), (1, 1)]
+    assert runner.shard(0, 2) == [runner.grid().task((0, 1))]
+    stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    refa = xr.open_zarr(runner.store, chunks=None).refA
+    assert refa.dims == ("sample", "seg") and refa.dtype == "float64"
+    assert float(refa.sel(seg="seg_00003", sample=4)) == refa_value("seg_00003", 4)
+    assert probe(runner.store, "refA").complete
+
+
+def test_calc_keeps_the_output_years_of_the_solve_cases(run, model):
+    paths = run()
+    run_all(paths, upto="calc")
+    runner = step(paths, "optimize")
+    ds = xr.open_zarr(runner.store, chunks=None)
+    assert ds.costs.dims == (
+        "case", "costtype", "seg_ir", "scenario", "sample", "year", "ssp", "iam"
+    )  # fmt: skip
+    assert ds.costs.encoding["chunks"] == (10, 6, 2, 3, 3, 2, 2, 2)
+    assert ds.costs.dtype == "float32" and ds.npv.dtype == "float64"
+    assert list(ds.year.values) == [2010, 2020]
+    assert list(ds.scenario.values) == ["ncc_ar6", *SCENARIOS]
+    cell = {"seg_ir": SEG_IRS[3], "scenario": "tlim3.0", "sample": 5, "ssp": "SSP3"}
+    cell["iam"] = "OECD"
+    npv = npv_value(4, SEG_IRS[3], "tlim3.0", 5, "SSP3", "OECD")
+    assert float(ds.npv.isel(case=4).sel(cell)) == npv
+    expected = np.float32(npv * 2 / 21 * 1.15)
+    assert float(ds.costs.isel(case=4, costtype=1).sel({**cell, "year": 2020})) == expected
+    assert ds.costs.sel(case="optimalfixed").isnull().all()
+    assert len(probe(runner.store, "costs").missing) == 3 * 2
+
+
+def test_calc_refuses_regions_without_refa(run, model):
+    paths = run()
+    run_all(paths, upto="sliiders-seg")
+    step(paths, "refa").prepare()
+    runner = step(paths, "calc")
+    runner.prepare()
+    with pytest.raises(stages.StepError, match="1 of 1 tasks failed"):
+        stages.run_tasks(runner, runner.grid().tasks()[:1], log=lambda line: None)
+    assert len(runner.unfinished()) == len(runner.grid())
+
+
+def test_optimize_picks_one_case_per_segment(run, model):
+    from pyCIAM.constants import SOLVCASES
+
+    paths = run()
+    run_all(paths, upto="optimize")
+    ds = xr.open_zarr(step(paths, "aggregate").step.reads["costs"], chunks=None).load()
+    assert ds.costs.notnull().all() and ds.npv.notnull().all()
+    solve = ds.npv.sel(case=SOLVCASES)
+    for segment in sorted(set(SEGS)):
+        regions = [r for r, s in zip(SEG_IRS, SEGS, strict=True) if s == segment]
+        total = solve.sel(seg_ir=regions).sum("seg_ir")
+        best = total.where(total.case != "noAdaptation", total - 1).argmin("case")
+        for region in regions:
+            chosen = ds.optimal_case.sel(seg_ir=region)
+            np.testing.assert_array_equal(chosen, best.transpose(*chosen.dims))
+            picked = ds.costs.sel(case=SOLVCASES, seg_ir=region).isel(case=best)
+            np.testing.assert_array_equal(
+                ds.costs.sel(case="optimalfixed", seg_ir=region),
+                picked.transpose(*ds.costs.sel(case="optimalfixed", seg_ir=region).dims),
+            )
+    assert len(np.unique(ds.optimal_case)) > 3
+
+
+def test_optimize_refuses_a_segment_stage_4_has_not_finished(run, model):
+    paths = run()
+    run_all(paths, upto="refa")
+    calc = step(paths, "calc")
+    calc.prepare()
+    # only the second chunk is written, which holds one of the two regions of seg_00002
+    stages.run_tasks(calc, calc.grid().shard(1, 3), log=lambda line: None)
+    runner = step(paths, "optimize")
+    with pytest.raises(stages.StepError, match="1 of 1 tasks failed"):
+        stages.run_tasks(runner, runner.grid().shard(1, 3), log=lambda line: None)
+    assert len(runner.unfinished()) == len(runner.grid())
+
+
+def test_aggregate_sums_regions_and_writes_the_views(run, model):
+    paths = run()
+    run_all(paths)
+    scenario = paths.config.scenarios[0]
+    costs = xr.open_zarr(paths.costs_by_case(scenario), chunks=None).costs
+    final = xr.open_zarr(paths.final(scenario), chunks=None)
+    assert list(final.impact_region.values) == ["IR_1", "IR_2", "IR_3"]
+    assert list(final.case.values) == ["noAdaptation", "optimalfixed"]
+    assert list(final.iam.values) == ["IIASA GDP", "OECD Env-Growth"]
+    assert final.costs.dtype == "float32" and final.attrs == {"dollar_year": 2019}
+    for region in ("IR_1", "IR_3"):
+        members = [r for r, ir in zip(SEG_IRS, REGIONS, strict=True) if ir == region]
+        expected = costs.sel(case=["noAdaptation", "optimalfixed"], seg_ir=members).sum("seg_ir")
+        np.testing.assert_allclose(
+            final.costs.sel(impact_region=region).values, expected.values, rtol=1e-6
+        )
+    gadmid = xr.open_zarr(paths.final(scenario, "gadmid"), chunks=None)
+    coastal = xr.open_zarr(paths.final(scenario, "gadmid_coastal"), chunks=None)
+    assert list(gadmid.gadmid.values) == [1, 2, 3] and list(coastal.gadmid.values) == [1, 3]
+    np.testing.assert_array_equal(gadmid.costs.values, final.costs.values)
+    np.testing.assert_array_equal(coastal.costs.values, gadmid.costs.sel(gadmid=[1, 3]).values)
+
+
+def test_aggregate_converts_to_the_output_dollar_year(run, model):
+    run_all(run())
+    paths = run(overrides=["dollars.output_year=2025"])
+    assert paths.run.name == "r1"
+    scenario = paths.config.scenarios[0]
+    plain = xr.open_zarr(paths.final(scenario), chunks=None).costs.load()
+    runner = step(paths, "aggregate")
+    runner.prepare(overwrite=True)
+    stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    final = xr.open_zarr(paths.final(scenario), chunks=None)
+    factor = deflator.factor(2019, 2025)
+    assert final.attrs["dollar_year"] == 2025 and final.attrs["deflator_factor"] == factor
+    np.testing.assert_allclose(final.costs.values, plain.values * factor, rtol=1e-6)
+
+
+def test_aggregate_refuses_null_costs(run, model):
+    paths = run()
+    run_all(paths, upto="calc")
+    runner = step(paths, "aggregate")
+    runner.prepare()
+    with pytest.raises(stages.StepError):
+        stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    assert len(runner.unfinished()) == len(runner.grid())
+
+
+def test_a_subset_runs_whole_segments_and_the_first_samples(run, model):
+    paths = run(subset="pair")
+    run_all(paths)
+    final = xr.open_zarr(paths.final(paths.config.scenarios[0]), chunks=None)
+    assert list(final.sample.values) == list(SAMPLES[:3])
+    assert list(final.impact_region.values) == ["IR_1", "IR_3"]
+    refa = xr.open_zarr(paths.refa(paths.config.scenarios[0]), chunks=None)
+    assert list(refa.seg.values) == ["seg_00001", "seg_00003"]
+    with pytest.raises(ConfigError, match="seg_99999 not in"):
+        other = run(subset="pair", overrides=['subset.segments=["seg_99999"]'])
+        step(other, "refa").prepare(overwrite=True)
+
+
+def test_existing_results_do_not_run(run, model):
+    paths = run()
+    run_all(paths, upto="refa")
+    refa = paths.refa(paths.config.scenarios[0])
+    other = run(existing=[f"refa:income-local={refa}"])
+    assert other.step("refa:income-local").existing
+    with pytest.raises(ConfigError, match="existing result and does not run"):
+        stages.load(other.config, other, other.step("refa:income-local"))
+    slr = Step(1, "slr", {}, {"slr": paths.stores / "slr.zarr"})
+    with pytest.raises(ConfigError, match="the stages do not produce it"):
+        stages.load(paths.config, paths, slr)

@@ -1,0 +1,182 @@
+"""A run on small synthetic stores, with pyCIAM's model calls replaced by arithmetic."""
+
+import shutil
+
+import numpy as np
+import pytest
+import xarray as xr
+
+from pyciam_hpc import config as cfg
+from pyciam_hpc.paths import RunPaths
+
+# seg_00002 has two regions, which fall in different chunks of two
+SEGS = ["seg_00001", "seg_00002", "seg_00002", "seg_00003", "seg_00004"]
+REGIONS = ["IR_1", "IR_1", "IR_2", "IR_3", "IR_3"]
+SEG_IRS = [f"{s}_{r}" for s, r in zip(SEGS, REGIONS, strict=True)]
+SEG_COUNTRY = ["USA", "MEX", "MEX", "MEX", "CAN"]
+COUNTRIES = ["CAN", "FRA", "MEX", "USA"]
+YEARS = np.arange(2000, 2031)
+SSPS, IAMS = ["SSP2", "SSP3"], ["IIASA", "OECD"]
+SCENARIOS = ["tlim2.0", "tlim3.0"]
+SAMPLES = np.arange(1, 7)
+OVERRIDES = [
+    "output.years=[2010, 2020]",
+    'output.ssps=["SSP2", "SSP3"]',
+    "chunks.refa_seg=2",
+    "chunks.sample=3",
+    "chunks.optimize_sample=6",
+]
+
+
+def sliiders_ir(rng):
+    """What stage 2 and pyCIAM's collapse read of the input store."""
+
+    def by_region(*dims):
+        sizes = {"elev": 3, "return_period": 2, "params": 2}
+        return (("seg_ir", *dims), rng.uniform(1, 2, (len(SEG_IRS), *(sizes[d] for d in dims))))
+
+    def by_country(*dims):
+        sizes = {"year": len(YEARS), "ssp": len(SSPS), "iam": len(IAMS)}
+        return (("country", *dims), rng.uniform(1, 2, (len(COUNTRIES), *(sizes[d] for d in dims))))
+
+    trend = ("year", "ssp", "iam")
+    ds = xr.Dataset(
+        {
+            "K_2014": by_region("elev"),
+            "pop_2014": by_region("elev"),
+            "landarea": by_region("elev"),
+            "wetland": by_region("elev"),
+            "length": by_region(),
+            "surge_height": by_region("return_period"),
+            "gumbel_params": by_region("params"),
+            "seg_lon": by_region(),
+            "seg_lat": by_region(),
+            "seg": ("seg_ir", np.array(SEGS, dtype=object)),
+            "seg_country": ("seg_ir", np.array(SEG_COUNTRY, dtype=object)),
+            "impact_region": ("seg_ir", np.array(REGIONS, dtype=object)),
+            "vsl": (("seg_ir", *trend), rng.uniform(1, 2, (5, len(YEARS), 2, 2))),
+            "mobcapfrac": by_country(),
+            "pc": by_country(),
+            "pop_scale": by_country(*trend),
+            "K_scale": by_country(*trend),
+            "interior": by_country(*trend),
+            "wetlandservice": by_country(*trend),
+            "ypcc": by_country(*trend),
+        },
+        coords={
+            "seg_ir": np.array(SEG_IRS, dtype=object),
+            "country": np.array(COUNTRIES, dtype=object),
+            "year": YEARS,
+            "ssp": np.array(SSPS, dtype=object),
+            "iam": np.array(IAMS, dtype=object),
+            "elev": [0.5, 1.5, 2.5],
+            "return_period": [10, 100],
+            "params": np.array(["loc", "scale"], dtype=object),
+        },
+    )
+    ds["rho"] = ds.ypcc / (ds.ypcc + ds.ypcc.sel(country="USA", year=2000, drop=True))
+    return ds
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    """Run paths over a copy of config/ whose site keeps everything under tmp_path."""
+    config_dir = shutil.copytree(cfg.CONFIG_DIR, tmp_path / "config")
+    (config_dir / "sites" / "test.toml").write_text(
+        f"""
+name = "test"
+read_only = ["{{inputs}}", "{{project}}/references", "{{cil}}/gcp"]
+
+[roots]
+cil = "{tmp_path}/cil"
+project = "{{cil}}/coastal/pyciam"
+inputs = "{{project}}/inputs"
+outputs = "{{project}}/outputs"
+work = "{tmp_path}/work"
+"""
+    )
+    (config_dir / "subsets" / "pair.toml").write_text(
+        '[subset]\nname = "pair"\nsegments = ["seg_00003", "seg_00001"]\nsamples = 3\n'
+    )
+    monkeypatch.setattr(cfg, "CONFIG_DIR", config_dir)
+
+    def make(scenarios=("fulladapt",), overrides=(), **kwargs):
+        config = cfg.resolve(
+            "test", "inequality", overrides=[*OVERRIDES, *overrides], scenarios=scenarios, **kwargs
+        )
+        return RunPaths(config, "r1")
+
+    paths = make()
+    rng = np.random.default_rng(0)
+    sliiders_ir(rng).to_zarr(paths.input("sliiders_ir"), zarr_format=2)
+    slr = xr.Dataset(
+        {"lsl_msl05": (("scenario", "sample"), rng.uniform(0, 1, (2, len(SAMPLES))))},
+        coords={"scenario": np.array(SCENARIOS, dtype=object), "sample": SAMPLES},
+    )
+    slr.to_zarr(paths.slr("local"), zarr_format=2)
+    slr.to_zarr(paths.slr("global"), zarr_format=2)
+    for name in ("surge_lookup_seg", "surge_lookup_seg_ir"):
+        xr.Dataset({"x": ("a", [1.0])}).to_zarr(paths.input(name), zarr_format=2)
+    xr.Dataset(coords={"gadmid": [1, 3]}).to_zarr(paths.input("coastal_gadmids"), zarr_format=2)
+    return make
+
+
+def refa_value(seg, sample):
+    return int(seg[-1]) + sample / 100
+
+
+def npv_value(case, region, scenario, sample, ssp, iam):
+    """A different least-cost case from cell to cell, and never a tie."""
+    scen = ["ncc_ar6", *SCENARIOS].index(scenario)
+    cell = SEG_IRS.index(region) * 7 + scen * 5 + sample + SSPS.index(ssp) * 3 + IAMS.index(iam)
+    return 1000.0 + ((case * 37 + cell * 11) % 101) * 10 + case / 7
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """pyCIAM's get_refA and calc_all_cases, with arithmetic in place of the model."""
+    import pyCIAM.run
+    from pyCIAM.constants import COSTTYPES, SOLVCASES
+    from pyCIAM.io import save_to_zarr_region
+
+    def get_refa(fts_map, output_path, econ_input_path, slr_input_path, params, **kwargs):
+        segs, samples = fts_map
+        assert set(segs) <= set(xr.open_zarr(econ_input_path).seg.values)
+        values = [[refa_value(seg, sample) for sample in samples] for seg in segs]
+        refa = xr.DataArray(
+            values, dims=("seg", "sample"), coords={"seg": segs, "sample": samples}, name="refA"
+        )
+        refa["case"] = (("seg", "sample"), np.zeros_like(values, dtype="uint8"))
+        save_to_zarr_region(refa, output_path, storage_options=kwargs["storage_options"])
+
+    def calc_all_cases(fts_map, params, econ_input_path, slr_input_paths, **kwargs):
+        regions, samples = fts_map
+        assert kwargs["output_path"] is None
+        # as pyCIAM reads refA
+        segs = ["_".join(r.split("_")[:2]) for r in regions]
+        refa = xr.open_zarr(kwargs["refA_path"], chunks=None).refA.sel(seg=segs).drop_vars("case")
+        assert refa.sel(sample=list(samples)).notnull().all()
+        scenarios = ["ncc_" + kwargs["slr_names"][0], *SCENARIOS]
+        coords = {
+            "case": SOLVCASES,
+            "seg_ir": list(regions),
+            "scenario": scenarios,
+            "sample": list(samples),
+            "ssp": SSPS,
+            "iam": IAMS,
+        }
+        npv = xr.DataArray(
+            np.zeros([len(v) for v in coords.values()]), dims=list(coords), coords=coords
+        )
+        for index in np.ndindex(npv.shape):
+            labels = [v[i] for v, i in zip(coords.values(), index, strict=True)]
+            npv.values[index] = npv_value(index[0], *labels[1:])
+        year = xr.DataArray(
+            np.arange(2005, 2031), dims="year", coords={"year": np.arange(2005, 2031)}
+        )
+        costtype = xr.DataArray(np.arange(1, 7), dims="costtype", coords={"costtype": COSTTYPES})
+        costs = npv * costtype / 21 * (1 + (year - 2005) / 100)
+        return xr.Dataset({"costs": costs.transpose("seg_ir", ...), "npv": npv})
+
+    monkeypatch.setattr(pyCIAM.run, "get_refA", get_refa)
+    monkeypatch.setattr(pyCIAM.run, "calc_all_cases", calc_all_cases)

@@ -108,3 +108,5 @@ extend-select = ["B", "I", "UP", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # the check reports every failure instead of stopping at the first
 "container/check_image.py" = ["BLE001"]
+# a failed task is reported and the rest of its shard still runs
+"src/pyciam_hpc/stages/__init__.py" = ["BLE001"]
