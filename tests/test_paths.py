@@ -76,14 +76,43 @@ def test_fulladapt_alone_needs_no_global_climate_or_global_rho():
     assert stages[2] == ["sliiders:income-local", "sliiders-seg:income-local"]
 
 
-def test_stage_1_builds_from_raw_inputs():
+def test_stage_1_is_an_existing_result():
     paths = run()
-    slr = paths.plan()[0]
-    assert slr.stage == 1
-    assert len(slr.reads) == 2 * 5 * 2 + 1
-    for path in slr.reads.values():
-        assert path.is_relative_to(paths.roots["inputs"] / "legacy" / "ar6")
-    assert dict(slr.writes) == {"slr": paths.stores / "slr" / "climate-local.zarr"}
+    slr, slr_global = paths.plan()[:2]
+    assert slr.stage == 1 and slr.existing and slr_global.existing
+    assert not slr.reads and not slr_global.reads
+    legacy = paths.roots["project"] / "references" / "inequality" / "legacy-2026-10" / "slr"
+    assert dict(slr.writes) == {"slr": legacy / "ar6-tlim-1000samples.zarr"}
+    assert paths.slr("global") == legacy / "ar6-tlim-1000samples-globalclimate.zarr"
+    assert all(step.existing == (step.stage == 1) for step in paths.plan())
+    refa = paths.step("refa:income-local")
+    assert refa.reads["slr"] == slr.writes["slr"]
+
+
+def test_any_step_takes_an_existing_result():
+    scenario = cfg.resolve("rcc", "inequality", scenarios=["fulladapt"]).scenarios[0]
+    paths = run(scenarios=["fulladapt"], existing=["refa:income-local=/project/x/refa.zarr"])
+    assert paths.step("refa:income-local").existing
+    assert paths.step(f"calc:{scenario.id}").reads["refa"] == Path("/project/x/refa.zarr")
+    # stages 4 and 5 write one store: the result of 5 stands for both
+    paths = run(scenarios=["fulladapt"], existing=[f"optimize:{scenario.id}=/project/x/c.zarr"])
+    assert paths.step(f"calc:{scenario.id}").existing
+    assert paths.step(f"aggregate:{scenario.id}").reads["costs"] == Path("/project/x/c.zarr")
+    with pytest.raises(ConfigError, match=r"existing result of calc:.*, which is not written"):
+        run(scenarios=["fulladapt"], existing=[f"calc:{scenario.id}=/project/x/c.zarr"]).plan()
+
+
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        ("refa=relative/refa.zarr", "not an absolute path"),
+        ("refas:income-local=/x/refa.zarr", "not a step name"),
+        ("aggregate:income-local.climate-local=/x/f.zarr", "a path for each of final, gadmid"),
+    ],
+)
+def test_bad_existing_results(entry, message):
+    with pytest.raises(ConfigError, match=message):
+        run(existing=[entry])
 
 
 @pytest.mark.parametrize("site", ["rcc", "local"])
@@ -103,6 +132,8 @@ def test_every_read_is_an_input_or_an_earlier_write(site):
 def test_writes_stay_in_the_run_and_its_outputs(site):
     paths = run(site)
     for step in paths.plan():
+        if step.existing:
+            continue
         for path in step.writes.values():
             assert path.is_relative_to(paths.run) or path.is_relative_to(paths.outputs)
             assert not any(path.is_relative_to(r) for r in paths.read_only)
@@ -111,15 +142,8 @@ def test_writes_stay_in_the_run_and_its_outputs(site):
 def test_every_configured_input_is_read():
     paths = run()
     read = {p for step in paths.plan() for p in step.reads.values()}
-    for name, template in paths.config.inputs.items():
-        if "{tlim}" in template:
-            continue
+    for name in paths.config.inputs:
         assert paths.input(name) in read, name
-    assert all(
-        paths.input("ar6_local", workflow=w, tlim=t) in read
-        for w in paths.config.slr.workflows
-        for t in paths.config.slr.tlim
-    )
 
 
 def test_a_regenerated_refa_gets_its_own_stores():

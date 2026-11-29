@@ -1,11 +1,11 @@
 """Every path a run reads and writes, from its config and run id."""
 
+import collections.abc
 import dataclasses
 import getpass
 import os
 import re
 from dataclasses import dataclass
-from itertools import product
 from pathlib import Path
 from types import MappingProxyType
 
@@ -16,18 +16,42 @@ STAGES = {1: "slr", 2: "inputs", 3: "refa", 4: "calc", 5: "optimize", 6: "aggreg
 # the gadmid and coastal-gadmid views of each final store
 FINAL_VIEWS = ("gadmid", "gadmid_coastal")
 
+# the stores each kind of step writes, by the names the plan gives them
+STEP_WRITES = {
+    "slr": ("slr",),
+    "sliiders": ("ir",),
+    "sliiders-seg": ("seg",),
+    "refa": ("refa",),
+    "calc": ("costs",),
+    "optimize": ("costs",),
+    "aggregate": ("final", *FINAL_VIEWS),
+}
+
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 @dataclass(frozen=True)
 class Step:
-    """One unit of a stage: the stores it reads and the stores it writes."""
+    """One unit of a stage: the stores it reads and the stores it writes.
+
+    An existing step does not run: its writes are results that exist already.
+    """
 
     stage: int
     name: str
     reads: MappingProxyType
     writes: MappingProxyType
+    existing: bool = False
+
+    @property
+    def kind(self):
+        return self.name.partition(":")[0]
+
+    @property
+    def key(self):
+        """What follows the kind in the name: an income or refA key, or a scenario id."""
+        return self.name.partition(":")[2]
 
 
 def fill(template, values, where):
@@ -87,12 +111,36 @@ class RunPaths:
         )
         self.run = self.roots["work"] / config.project / run_id
         self.outputs = self.roots["outputs"] / config.project / run_id
+        self.existing = self._existing_results(values)
         self.check_writable(self.run)
         self.check_writable(self.outputs)
+
+    def _existing_results(self, values):
+        """{step name: {write name: path}} from the config's existing table."""
+        out = {}
+        for step, value in self.config.existing.items():
+            where = f"existing.{step}"
+            names = STEP_WRITES.get(step.partition(":")[0])
+            if names is None:
+                raise ConfigError(f"{where}: not a step name; kinds are {', '.join(STEP_WRITES)}")
+            if isinstance(value, str) and len(names) == 1:
+                value = {names[0]: value}
+            if not isinstance(value, collections.abc.Mapping) or set(value) != set(names):
+                raise ConfigError(f"{where}: expected a path for each of {', '.join(names)}")
+            out[step] = {
+                name: _path(fill(str(text), values, where), where) for name, text in value.items()
+            }
+        return out
+
+    def _existing(self, step, name):
+        return self.existing.get(step, {}).get(name)
 
     def check_writable(self, path):
         """Refuse a write outside the work and outputs roots or under a read-only path."""
         path = _path(str(path), "a write")
+        for step, results in self.existing.items():
+            if any(path.is_relative_to(result) for result in results.values()):
+                raise ConfigError(f"{path} is the existing result of {step}, which is not written")
         if not any(path.is_relative_to(self.roots[r]) for r in ("work", "outputs")):
             raise ConfigError(f"{path} is outside the work and outputs roots")
         for read_only in self.read_only:
@@ -116,20 +164,13 @@ class RunPaths:
         return self.run / "logs"
 
     @property
-    def state(self):
-        return self.run / "state"
-
-    @property
-    def tmp(self):
-        return self.run / "tmp"
-
-    @property
     def stores(self):
         return self.run / "stores"
 
     def slr(self, climate):
         """Stage 1: local climate is the base store; global climate is derived from it."""
-        return self.stores / "slr" / f"climate-{climate}.zarr"
+        step = "slr" if climate == "local" else f"slr:climate-{climate}"
+        return self._existing(step, "slr") or self.stores / "slr" / f"climate-{climate}.zarr"
 
     def ir_store(self, scenario):
         return self._ir_store(scenario.income_key)
@@ -141,44 +182,49 @@ class RunPaths:
         return self._refa(scenario.refa_key)
 
     def costs_by_case(self, scenario):
-        return self.stores / "runs" / scenario.id / "costs-by-case.zarr"
-
-    def costs_filtered(self, scenario):
-        return self.stores / "runs" / scenario.id / "costs-filtered.zarr"
+        """Stages 4 and 5 write one store; an existing optimize result stands for both."""
+        return (
+            self._existing(f"optimize:{scenario.id}", "costs")
+            or self._existing(f"calc:{scenario.id}", "costs")
+            or self.stores / "runs" / scenario.id / "costs-by-case.zarr"
+        )
 
     def final(self, scenario, view=None):
         if view is not None and view not in FINAL_VIEWS:
             raise ValueError(f"view {view!r} is not one of {', '.join(FINAL_VIEWS)}")
-        return self.outputs / (f"{scenario.id}_{view}.zarr" if view else f"{scenario.id}.zarr")
+        return self._existing(f"aggregate:{scenario.id}", view or "final") or self.outputs / (
+            f"{scenario.id}_{view}.zarr" if view else f"{scenario.id}.zarr"
+        )
 
     def _ir_store(self, key):
-        return self.stores / "sliiders" / f"{key}.zarr"
+        return self._existing(f"sliiders:{key}", "ir") or self.stores / "sliiders" / f"{key}.zarr"
 
     def _seg_store(self, key):
-        return self.stores / "sliiders-seg" / f"{key}.zarr"
+        return (
+            self._existing(f"sliiders-seg:{key}", "seg")
+            or self.stores / "sliiders-seg" / f"{key}.zarr"
+        )
 
     def _refa(self, key):
-        return self.stores / "refa" / f"{key}.zarr"
+        return self._existing(f"refa:{key}", "refa") or self.stores / "refa" / f"{key}.zarr"
 
     def plan(self):
         """The steps of stages 1 to 6 for the config's scenarios, in order."""
         scenarios = self.config.scenarios
         steps = {}
 
-        def add(stage, name, reads, writes):
-            for path in writes.values():
-                self.check_writable(path)
+        def add(stage, name, reads, writes, existing=None):
+            existing = name in self.existing if existing is None else existing
+            if existing:
+                reads = {}
+            else:
+                for path in writes.values():
+                    self.check_writable(path)
             steps.setdefault(
-                name, Step(stage, name, MappingProxyType(reads), MappingProxyType(writes))
+                name, Step(stage, name, MappingProxyType(reads), MappingProxyType(writes), existing)
             )
 
-        slr = self.config.slr
-        raw = {}
-        for workflow, tlim in product(slr.workflows, slr.tlim):
-            for name in ("ar6_local", "ar6_global"):
-                raw[f"{name}/{workflow}/{tlim}"] = self.input(name, workflow=workflow, tlim=tlim)
-        raw["ar6_vlm"] = self.input("ar6_vlm")
-        add(1, "slr", raw, {"slr": self.slr("local")})
+        add(1, "slr", {}, {"slr": self.slr("local")})
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
 
@@ -211,7 +257,8 @@ class RunPaths:
                 "refa": self.refa(s),
                 "surge_lookup": self.input("surge_lookup_seg_ir"),
             }
-            add(4, f"calc:{s.id}", reads, {"costs": self.costs_by_case(s)})
+            existing = any(f"{kind}:{s.id}" in self.existing for kind in ("calc", "optimize"))
+            add(4, f"calc:{s.id}", reads, {"costs": self.costs_by_case(s)}, existing)
         for s in scenarios:
             add(
                 5,
@@ -225,7 +272,14 @@ class RunPaths:
                 "ir": self.ir_store(s),
                 "coastal_gadmids": self.input("coastal_gadmids"),
             }
-            writes = {"filtered": self.costs_filtered(s), "final": self.final(s)}
+            writes = {"final": self.final(s)}
             writes |= {view: self.final(s, view) for view in FINAL_VIEWS}
             add(6, f"aggregate:{s.id}", reads, writes)
         return list(steps.values())
+
+    def step(self, name):
+        """The step of the plan with this name."""
+        steps = {step.name: step for step in self.plan()}
+        if name not in steps:
+            raise ConfigError(f"{name} is not a step of this run; steps: {', '.join(steps)}")
+        return steps[name]

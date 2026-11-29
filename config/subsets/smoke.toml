@@ -1,10 +1,5 @@
-# Two single-region segments, one temperature limit and workflow, five
-# samples: the whole chain in minutes.
+# Two single-region segments and five samples: the whole chain in minutes.
 [subset]
 name = "smoke"
 segments = ["seg_00001", "seg_00002"]
-
-[slr]
-tlim = ["tlim2.0"]
-workflows = ["wf_1f"]
-samples_per_workflow = 5
+samples = 5

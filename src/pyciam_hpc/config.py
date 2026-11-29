@@ -15,11 +15,15 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from pyciam_hpc import registry
+from pyciam_hpc import deflator, registry
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
-SLR_SOURCES = ("ar6_tlim",)
+# where the vsl of the stage 2 stores comes from: the input store, or income and [vsl]
+VSL_SOURCES = ("store", "income")
+VSL_SCALINGS = ("epa_scaled", "iso", "popavg", "row", "fixed")
+# What the stages support; a run refuses the rest before anything starts.
+SUPPORTED_VSL_SOURCES = ("store",)
 
 
 class ConfigError(ValueError):
@@ -51,17 +55,7 @@ class Grid:
 
 @dataclass(frozen=True)
 class SLR:
-    source: str
-    tlim: tuple[str, ...]
-    workflows: tuple[str, ...]
-    samples_per_workflow: int
-    draws: int
-    seed: int
-    years: tuple[int, int]
-
-    @property
-    def samples(self):
-        return self.samples_per_workflow * len(self.workflows)
+    name: str
 
 
 @dataclass(frozen=True)
@@ -70,6 +64,21 @@ class Chunks:
     sample: int
     refa_seg: int
     optimize_sample: int
+
+
+@dataclass(frozen=True)
+class Dollars:
+    store_year: int
+    output_year: int
+
+
+@dataclass(frozen=True)
+class VSL:
+    source: str
+    base: float
+    base_year: int
+    scaling: str
+    elasticity: float
 
 
 @dataclass(frozen=True)
@@ -82,8 +91,11 @@ class Output:
 
 @dataclass(frozen=True)
 class Subset:
+    """A smaller run: whole segments, and the first samples of the SLR store (0 is all)."""
+
     name: str = "full"
     segments: tuple[str, ...] = ()
+    samples: int = 0
 
 
 @dataclass(frozen=True)
@@ -95,9 +107,14 @@ class Config:
     grid: Grid
     slr: SLR
     chunks: Chunks
+    dollars: Dollars
+    vsl: VSL
     output: Output
     inputs: typing.Mapping[str, str]
     params: typing.Mapping[str, Any]
+    existing: typing.Mapping[str, Any] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
     subset: Subset = Subset()
 
     def to_dict(self):
@@ -115,15 +132,23 @@ class Config:
         return hashlib.sha256(text.encode()).hexdigest()
 
 
-def resolve(site, project, subset=None, overrides=(), scenarios=None, config_dir=CONFIG_DIR):
-    """The config of a run, from layer names under config_dir."""
-    config_dir = Path(config_dir)
+def resolve(site, project, subset=None, overrides=(), scenarios=None, existing=(), config_dir=None):
+    """The config of a run, from layer names under config_dir, by default CONFIG_DIR.
+
+    existing holds STEP=PATH texts, added to the files' [existing] table.
+    """
+    config_dir = Path(config_dir or CONFIG_DIR)
     merged = {"site": _read(config_dir / "sites", site)}
     _merge(merged, _read(config_dir / "projects", project))
     if subset:
         _merge(merged, _read(config_dir / "subsets", subset))
     for text in overrides:
         _override(merged, text)
+    for text in existing:
+        step, sep, path = text.partition("=")
+        if not sep or not step.strip() or not path.strip():
+            raise ConfigError(f"existing result {text!r} is not STEP=PATH")
+        merged.setdefault("existing", {})[step.strip()] = path.strip()
     if scenarios is not None:
         merged["scenarios"] = list(scenarios)
 
@@ -136,13 +161,35 @@ def resolve(site, project, subset=None, overrides=(), scenarios=None, config_dir
     merged["scenarios"] = _scenarios(merged.get("scenarios"), project, config_dir)
 
     config = _build(Config, merged, "")
-    if config.slr.source not in SLR_SOURCES:
-        raise ConfigError(
-            f"slr.source = {config.slr.source!r} is not one of {', '.join(SLR_SOURCES)}"
-        )
-    if config.slr.years[0] > config.slr.years[1]:
-        raise ConfigError(f"slr.years runs backwards: {list(config.slr.years)}")
+    _check(config)
     return config
+
+
+def _check(config):
+    chunks, vsl, dollars = config.chunks, config.vsl, config.dollars
+    for name in ("seg", "sample", "refa_seg", "optimize_sample"):
+        if getattr(chunks, name) < 1:
+            raise ConfigError(f"chunks.{name} must be positive")
+    if chunks.optimize_sample % chunks.sample:
+        raise ConfigError(
+            f"chunks.optimize_sample = {chunks.optimize_sample} is not a multiple of "
+            f"chunks.sample = {chunks.sample}"
+        )
+    if config.subset.samples < 0:
+        raise ConfigError("subset.samples must not be negative")
+    try:
+        deflator.factor(dollars.store_year, dollars.output_year)
+        deflator.factor(vsl.base_year, dollars.store_year)
+    except ValueError as e:
+        raise ConfigError(f"dollars: {e}") from None
+    if vsl.source not in VSL_SOURCES:
+        raise ConfigError(f"vsl.source = {vsl.source!r} is not one of {', '.join(VSL_SOURCES)}")
+    if vsl.source not in SUPPORTED_VSL_SOURCES:
+        raise ConfigError(f"vsl.source = {vsl.source!r}: the stages do not support it")
+    if vsl.scaling not in VSL_SCALINGS:
+        raise ConfigError(f"vsl.scaling = {vsl.scaling!r} is not one of {', '.join(VSL_SCALINGS)}")
+    if vsl.base <= 0 or vsl.elasticity < 0:
+        raise ConfigError("vsl: base must be positive and elasticity not negative")
 
 
 def _scenarios(texts, project, config_dir):
@@ -219,7 +266,7 @@ def _build(cls, data, where):
         key = f"{where}.{f.name}" if where else f.name
         if f.name in data:
             values[f.name] = _convert(hints[f.name], data[f.name], key)
-        elif f.default is dataclasses.MISSING:
+        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
             raise ConfigError(f"{key}: missing")
     return cls(**values)
 
@@ -251,6 +298,10 @@ def _convert(tp, value, where):
         raise ConfigError(f"{where}: expected an integer, got {value!r}")
     if tp is str and not isinstance(value, str):
         raise ConfigError(f"{where}: expected a string, got {value!r}")
+    if tp is float:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ConfigError(f"{where}: expected a number, got {value!r}")
+        return float(value)
     return value
 
 

@@ -16,7 +16,7 @@ def test_plan_prints_each_stage(capsys):
     out = capsys.readouterr().out
     for stage in range(1, 7):
         assert f"\nstage {stage} " in out
-    assert "tlim2.0win0.25" in out and "tlim1.5win0.25" not in out
+    assert "/Volumes/cil/coastal/pyciam/inputs/legacy/sliiders-ir.zarr" in out
 
 
 def test_config_errors_exit_2(capsys):

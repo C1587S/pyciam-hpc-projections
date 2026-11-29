@@ -96,6 +96,14 @@ def from_id(text):
     return Scenario(**axes)
 
 
+def income_of(key):
+    """(income, weights) from an income key; the inverse of Scenario.income_key."""
+    scenario = from_id(f"{key}.climate-local")
+    if scenario.income_key != key:
+        raise ScenarioError(f"{key} is not an income key")
+    return scenario.income, scenario.weights
+
+
 def load_names(path):
     """{project: {name: Scenario}} from a names file such as config/scenarios.toml."""
     names = {}

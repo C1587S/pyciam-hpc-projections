@@ -21,8 +21,10 @@ def test_inequality_defaults():
         "income-global.climate-local.weights-coastal_pop_2014",
         "income-local.climate-local",
     ]
-    assert c.slr.samples == 1000
-    assert c.slr.tlim == ("tlim1.5", "tlim2.0", "tlim3.0", "tlim4.0", "tlim5.0")
+    assert c.slr.name == "ar6"
+    assert c.dollars == cfg.Dollars(store_year=2019, output_year=2019)
+    assert c.vsl == cfg.VSL("store", 10_950_000.0, 2019, "epa_scaled", 1.0)
+    assert sorted(c.existing) == ["slr", "slr:climate-global"]
     assert c.subset == cfg.Subset()
     # the value earlier runs read from params.json through pandas.read_json
     assert c.params["pcfixedfrac"] == 0.30000000000000004
@@ -32,17 +34,18 @@ def test_inequality_defaults():
 def test_layers_in_order():
     smoke = cfg.resolve("rcc", "inequality", subset="smoke")
     assert smoke.subset.segments == ("seg_00001", "seg_00002")
-    assert smoke.slr.samples == 5
-    assert smoke.slr.seed == 11222023
-    over = cfg.resolve("rcc", "inequality", "smoke", ["slr.samples_per_workflow=3"])
-    assert over.slr.samples == 3
+    assert smoke.subset.samples == 5
+    assert smoke.chunks.sample == 100
+    over = cfg.resolve("rcc", "inequality", "smoke", ["subset.samples=3"])
+    assert over.subset.samples == 3
 
 
 @pytest.mark.parametrize(
     "override, key, expected",
     [
         ("chunks.seg=4", ("chunks", "seg"), 4),
-        ('slr.tlim=["tlim2.0"]', ("slr", "tlim"), ("tlim2.0",)),
+        ("output.years=[2050]", ("output", "years"), (2050,)),
+        ("vsl.elasticity=1", ("vsl", "elasticity"), 1.0),
         ("site.roots.work=/tmp/w", ("site", "roots", "work"), "/tmp/w"),
         ("params.dr=0.03", ("params", "dr"), 0.03),
     ],
@@ -61,10 +64,10 @@ def test_overrides_name_existing_keys(override):
 
 
 def test_override_types_are_checked():
-    with pytest.raises(ConfigError, match=re.escape("slr.seed: expected an integer")):
-        cfg.resolve("rcc", "inequality", overrides=["slr.seed=abc"])
-    with pytest.raises(ConfigError, match=re.escape("slr.years: expected 2 values")):
-        cfg.resolve("rcc", "inequality", overrides=["slr.years=[2020]"])
+    with pytest.raises(ConfigError, match=re.escape("chunks.seg: expected an integer")):
+        cfg.resolve("rcc", "inequality", overrides=["chunks.seg=abc"])
+    with pytest.raises(ConfigError, match=re.escape("vsl.base: expected a number")):
+        cfg.resolve("rcc", "inequality", overrides=["vsl.base=abc"])
 
 
 def test_unknown_key_in_a_file_fails(config_dir):
@@ -76,8 +79,8 @@ def test_unknown_key_in_a_file_fails(config_dir):
 
 def test_missing_key_fails(config_dir):
     path = config_dir / "projects" / "inequality.toml"
-    path.write_text(path.read_text().replace("seed = 11222023\n", ""))
-    with pytest.raises(ConfigError, match=re.escape("slr.seed: missing")):
+    path.write_text(path.read_text().replace("store_year = 2019\n", ""))
+    with pytest.raises(ConfigError, match=re.escape("dollars.store_year: missing")):
         cfg.resolve("rcc", "inequality", config_dir=config_dir)
 
 
@@ -119,7 +122,35 @@ def test_hash_ignores_site_and_scenarios():
     assert cfg.resolve("rcc", "inequality", overrides=["site.roots.work=/tmp/w"]).hash == base
 
 
-@pytest.mark.parametrize("override", ["params.dr=0.03", "slr.seed=1", "chunks.sample=50"])
+@pytest.mark.parametrize(
+    "override, message",
+    [
+        ("chunks.optimize_sample=250", "not a multiple of chunks.sample = 100"),
+        ("dollars.output_year=2100", "gdpdef.csv has no 2100"),
+        ("vsl.base_year=1900", "gdpdef.csv has no 1900"),
+        ("vsl.source=income", "vsl.source = 'income': the stages do not support it"),
+        ("vsl.source=table", "is not one of store, income"),
+        ("vsl.scaling=usa", "is not one of epa_scaled, iso, popavg, row, fixed"),
+        ("vsl.base=0", "base must be positive"),
+    ],
+)
+def test_values_are_checked(override, message):
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        cfg.resolve("rcc", "inequality", overrides=[override])
+
+
+def test_existing_results_from_the_command_line():
+    c = cfg.resolve("rcc", "inequality", existing=["refa:income-local=/x/refa.zarr"])
+    assert c.existing["refa:income-local"] == "/x/refa.zarr" and "slr" in c.existing
+    assert c.hash != cfg.resolve("rcc", "inequality").hash
+    with pytest.raises(ConfigError, match="is not STEP=PATH"):
+        cfg.resolve("rcc", "inequality", existing=["refa:income-local"])
+
+
+@pytest.mark.parametrize(
+    "override",
+    ["params.dr=0.03", "chunks.sample=50", "dollars.output_year=2025", "vsl.elasticity=0.5"],
+)
 def test_hash_follows_what_decides_the_stores(override):
     base = cfg.resolve("rcc", "inequality").hash
     assert cfg.resolve("rcc", "inequality", overrides=[override]).hash != base
@@ -128,7 +159,7 @@ def test_hash_follows_what_decides_the_stores(override):
 
 def test_hash_is_stable():
     # changes only when a stage's inputs or settings change; update it then
-    assert cfg.resolve("rcc", "inequality").hash[:12] == "fbe41d1605df"
+    assert cfg.resolve("rcc", "inequality").hash[:12] == "1f64972290d5"
 
 
 def test_config_is_frozen():
