@@ -1,0 +1,173 @@
+"""The record of a run: what it is configured with and reads, and what each execution of
+a step did, with which code."""
+
+import contextlib
+import datetime
+import hashlib
+import importlib.metadata
+import itertools
+import json
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from pyciam_hpc import __version__, deflator
+from pyciam_hpc.config import ConfigError
+
+REPO = Path(__file__).resolve().parents[2]
+# written into the image by container/build.sh
+BUILD_INFO = Path("/opt/pyciam-hpc/build-info.json")
+METADATA = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
+SLURM = ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION")
+
+
+def now():
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def code():
+    """The repository's version, commit and whether it has uncommitted changes."""
+
+    def git(*args):
+        # without optional locks, a status does not rewrite the index of a shared clone
+        env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+        done = subprocess.run(
+            ["git", "-C", str(REPO), *args], check=False, capture_output=True, text=True, env=env
+        )
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit = git("rev-parse", "HEAD")
+    status = git("status", "--porcelain")
+    dirty = None if status is None else bool(status)
+    if dirty and "dev" not in __version__:
+        raise ConfigError(f"version {__version__} runs from a clean clone; {REPO} has changes")
+    return {"version": __version__, "commit": commit, "dirty": dirty}
+
+
+def engine():
+    """pyCIAM's version and the commit it was installed from."""
+    try:
+        dist = importlib.metadata.distribution("python-ciam")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    direct = json.loads(dist.read_text("direct_url.json") or "{}")
+    return {
+        "version": dist.version,
+        "url": direct.get("url"),
+        "commit": direct.get("vcs_info", {}).get("commit_id"),
+    }
+
+
+def image():
+    """The build record of the image this runs in, if it runs in one."""
+    return json.loads(BUILD_INFO.read_text()) if BUILD_INFO.is_file() else None
+
+
+def fingerprint(store):
+    """A store's size and the sha256 of its metadata files: enough to tell a different or
+    truncated store, without reading its chunks."""
+    store = Path(store)
+    if not store.exists():
+        raise ConfigError(f"{store} does not exist")
+    digest, files, size = hashlib.sha256(), 0, 0
+    for directory, subdirs, names in os.walk(store):
+        subdirs.sort()
+        for name in sorted(names):
+            path = Path(directory, name)
+            files += 1
+            size += path.stat().st_size
+            if name in METADATA:
+                digest.update(path.relative_to(store).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return {
+        "path": str(store),
+        "files": files,
+        "bytes": size,
+        "metadata_sha256": digest.hexdigest(),
+    }
+
+
+def describe(config, paths):
+    """What a run is: its config, the dollar conversion, and the stores it is given."""
+    dollars = config.dollars
+    header = [line[2:] for line in deflator.GDPDEF.read_text().splitlines() if line[:1] == "#"]
+    steps = paths.plan()
+    read = {path for step in steps for path in step.reads.values()}
+    return {
+        "created": now(),
+        "run": str(paths.run),
+        "outputs": str(paths.outputs),
+        "config_hash": config.hash,
+        "config": config.to_dict(),
+        "code": code(),
+        "dollars": {
+            "store_year": dollars.store_year,
+            "output_year": dollars.output_year,
+            # US GDP implicit price deflator (BEA, FRED GDPDEF): store year to output year
+            "factor": deflator.factor(dollars.store_year, dollars.output_year),
+            "deflator": header,
+        },
+        "inputs": {
+            name: fingerprint(paths.input(name))
+            for name in config.inputs
+            if paths.input(name) in read
+        },
+        "existing": {
+            step.name: {name: fingerprint(path) for name, path in step.writes.items()}
+            for step in steps
+            if step.existing
+        },
+    }
+
+
+def ensure(config, paths):
+    """Write the run's manifest, or check that the one there is this config's."""
+    path = paths.manifest
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{socket.gethostname()}.{os.getpid()}")
+        tmp.write_text(json.dumps(describe(config, paths), indent=2) + "\n")
+        # the first of several processes starting at once wins; the rest check against it
+        with contextlib.suppress(FileExistsError):
+            os.link(tmp, path)
+        tmp.unlink()
+    found = json.loads(path.read_text())
+    if found["config_hash"] != config.hash:
+        raise ConfigError(
+            f"{paths.run} holds a run with config hash {found['config_hash'][:12]}, "
+            f"not {config.hash[:12]}; give another --run-id"
+        )
+    return found
+
+
+@contextlib.contextmanager
+def record(paths, step, command):
+    """Write one file for this execution of a step: when, where, with which code, and how
+    it ended. The caller sets outcome in the dict it is given."""
+    entry = {
+        "step": step.name,
+        "command": list(command),
+        "started": now(),
+        "host": socket.gethostname(),
+        "slurm": {name: os.environ[name] for name in SLURM if name in os.environ},
+        "code": code(),
+        "engine": engine(),
+        "image": image(),
+        "outcome": "failed",
+    }
+    t0 = time.time()
+    try:
+        yield entry
+    finally:
+        entry["finished"], entry["seconds"] = now(), round(time.time() - t0, 1)
+        folder = paths.records / step.kind / (step.key or "_")
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = entry["started"].replace(":", "").replace("-", "")
+        name = f"{stamp}-{entry['host']}-{os.getpid()}"
+        for n in itertools.count():
+            with contextlib.suppress(FileExistsError):
+                with open(folder / f"{name}-{n}.json", "x") as f:
+                    f.write(json.dumps(entry, indent=2) + "\n")
+                break

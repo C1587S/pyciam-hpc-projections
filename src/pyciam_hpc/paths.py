@@ -156,8 +156,12 @@ class RunPaths:
         return _path(fill(template, values, f"inputs.{name}"), f"inputs.{name}")
 
     @property
-    def config_file(self):
-        return self.run / "config.json"
+    def manifest(self):
+        return self.run / "manifest.json"
+
+    @property
+    def records(self):
+        return self.run / "records"
 
     @property
     def logs(self):

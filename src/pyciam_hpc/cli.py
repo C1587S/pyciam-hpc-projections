@@ -60,9 +60,16 @@ def main(argv=None):
         paths = RunPaths(config, args.run_id or config.hash[:12])
         steps = paths.plan()
         if args.command in ("run", "probe"):
-            from pyciam_hpc import stages
+            from pyciam_hpc import manifest, stages
 
-            return _step(args, stages, stages.load(config, paths, paths.step(args.step)))
+            step = stages.load(config, paths, paths.step(args.step))
+            if args.command == "probe":
+                return _step(args, stages, step)
+            manifest.ensure(config, paths)
+            with manifest.record(paths, step.step, argv or sys.argv[1:]) as entry:
+                code = _step(args, stages, step)
+                entry["outcome"] = {0: "done", 1: "tasks failed"}.get(code, "refused")
+            return code
     except cfg.ConfigError as e:
         print(f"pyciam-hpc: {e}", file=sys.stderr)
         return 2

@@ -1,0 +1,110 @@
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+import xarray as xr
+from conftest import OVERRIDES
+
+from pyciam_hpc import cli, deflator, manifest
+from pyciam_hpc.config import ConfigError
+
+
+def test_fingerprint_tells_a_changed_store(tmp_path):
+    ds = xr.Dataset({"x": ("a", [1.0, 2.0])}, coords={"a": [1, 2]})
+    ds.to_zarr(tmp_path / "s.zarr", zarr_format=2)
+    first = manifest.fingerprint(tmp_path / "s.zarr")
+    assert first["files"] > 3 and first["bytes"] > 0 and len(first["metadata_sha256"]) == 64
+    assert manifest.fingerprint(tmp_path / "s.zarr") == first
+    ds.assign_attrs(note="other").to_zarr(tmp_path / "s.zarr", mode="w", zarr_format=2)
+    assert manifest.fingerprint(tmp_path / "s.zarr")["metadata_sha256"] != first["metadata_sha256"]
+    (tmp_path / "s.zarr" / "x" / "0").unlink()
+    assert manifest.fingerprint(tmp_path / "s.zarr")["files"] == first["files"] - 1
+    with pytest.raises(ConfigError, match="does not exist"):
+        manifest.fingerprint(tmp_path / "none.zarr")
+
+
+def test_the_manifest_says_what_the_run_is(run):
+    paths = run(["fulladapt", "global"])
+    found = manifest.ensure(paths.config, paths)
+    assert found == json.loads(paths.manifest.read_text())
+    assert found["config_hash"] == paths.config.hash and found["config"]["project"] == "inequality"
+    assert found["dollars"]["factor"] == 1 and found["dollars"]["output_year"] == 2019
+    assert any("fred.stlouisfed.org/series/GDPDEF" in line for line in found["dollars"]["deflator"])
+    assert any(line.startswith("Retrieved: ") for line in found["dollars"]["deflator"])
+    assert sorted(found["inputs"]) == sorted(paths.config.inputs)
+    assert sorted(found["existing"]) == ["slr", "slr:climate-global"]
+    assert found["existing"]["slr"]["slr"]["path"] == str(paths.slr("local"))
+    assert found["code"]["version"] == manifest.__version__
+    # written once
+    assert manifest.ensure(paths.config, paths)["created"] == found["created"]
+
+
+def test_the_manifest_records_the_factor_applied(run):
+    paths = run(overrides=["dollars.output_year=2025"])
+    found = manifest.ensure(paths.config, paths)
+    assert found["dollars"]["factor"] == deflator.factor(2019, 2025)
+
+
+def test_a_run_folder_keeps_one_config(run):
+    paths = run()
+    manifest.ensure(paths.config, paths)
+    other = run(overrides=["params.dr=0.03"])
+    with pytest.raises(
+        ConfigError, match=r"holds a run with config hash .*; give another --run-id"
+    ):
+        manifest.ensure(other.config, other)
+    # more scenarios are the same run
+    more = run(["fulladapt", "glocal"])
+    manifest.ensure(more.config, more)
+
+
+def test_an_existing_result_must_be_there(run):
+    paths = run(existing=["refa:income-local=/nowhere/refa.zarr"])
+    with pytest.raises(ConfigError, match=r"/nowhere/refa\.zarr does not exist"):
+        manifest.ensure(paths.config, paths)
+
+
+def test_each_execution_leaves_a_record(run, monkeypatch):
+    paths = run()
+    step = paths.step("refa:income-local")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "7")
+    with manifest.record(paths, step, ["run", "refa:income-local"]) as entry:
+        entry["outcome"] = "done"
+    with pytest.raises(RuntimeError), manifest.record(paths, step, ["run"]):
+        raise RuntimeError
+    records = sorted((paths.records / "refa" / "income-local").glob("*.json"))
+    first, second = (json.loads(p.read_text()) for p in records)
+    assert {first["outcome"], second["outcome"]} == {"done", "failed"}
+    assert first["step"] == "refa:income-local" and first["slurm"] == {"SLURM_ARRAY_TASK_ID": "7"}
+    assert first["engine"]["commit"] and first["engine"]["version"]
+    assert first["finished"] >= first["started"] and first["image"] is None
+
+
+def test_releases_run_from_a_clean_clone(monkeypatch):
+    def git(output):
+        return lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=output)
+
+    monkeypatch.setattr(subprocess, "run", git(" M README.md\n"))
+    assert manifest.code()["dirty"] is True
+    monkeypatch.setattr(manifest, "__version__", "0.1.0")
+    with pytest.raises(ConfigError, match="runs from a clean clone"):
+        manifest.code()
+    monkeypatch.setattr(subprocess, "run", git(""))
+    assert manifest.code() == {"version": "0.1.0", "commit": "", "dirty": False}
+
+
+def test_run_writes_the_manifest_and_a_record(run, capsys):
+    argv = ["run", "--site", "test", "--project", "inequality", "--scenarios", "fulladapt"]
+    for override in OVERRIDES:
+        argv += ["--set", override]
+    assert cli.main([*argv, "--run-id", "r1", "sliiders:income-local"]) == 0
+    paths = run()
+    assert json.loads(paths.manifest.read_text())["config_hash"] == paths.config.hash
+    (record,) = (paths.records / "sliiders" / "income-local").glob("*.json")
+    assert json.loads(record.read_text())["outcome"] == "done"
+    # another config in the same run folder
+    assert (
+        cli.main([*argv, "--set", "params.dr=0.03", "--run-id", "r1", "sliiders:income-local"]) == 2
+    )
+    assert "give another --run-id" in capsys.readouterr().err

@@ -36,6 +36,12 @@ A task is finished when the chunk files it writes exist. `probe` counts the unfi
 
 Stage 4 refuses a task whose refA is not written, stage 5 a segment stage 4 has not finished, and stage 6 null costs.
 
+## Manifest
+
+The first `run` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
+
+Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits and the image's build record.
+
 ## In the image
 
 The package runs from the clone:
