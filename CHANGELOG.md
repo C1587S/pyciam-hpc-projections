@@ -13,3 +13,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `just validate`, which fails on any uv warning.
 - Layered run configuration, scenarios by axes, and the paths of stages 1 to 6.
 - `pyciam-hpc resolve` and `pyciam-hpc plan`.
+- Inequality image `pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif` in `/project/cil/coastal/pyciam/containers/`, sha256 `24fbd254425309df5ec2a7da3d555e897e484316f59844a2681f123e925d7f74`.
