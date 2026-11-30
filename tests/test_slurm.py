@@ -474,6 +474,9 @@ def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
         "amd": "amd",
     }
     assert (site.partitions["amd"].nodes, site.partitions["amd"].jobs) == (20, 200)
+    # no more memory than a node has: RealMemory is 257660 MB on cil and 250000 MB on amd
+    megabytes = {name: slurm.megabytes(part.node_mem) for name, part in site.partitions.items()}
+    assert megabytes["cil"] <= 257660 and megabytes["amd"] <= 250000
     assert sorted(site.jobs) == sorted(
         ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )

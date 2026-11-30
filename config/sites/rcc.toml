@@ -40,10 +40,12 @@ ${SLURM_JOB_PARTITION:+--env SLURM_JOB_PARTITION=$SLURM_JOB_PARTITION} \
 # A job runs in one partition, with that partition's QOS; the first is the default.
 # A user's jobs may hold `nodes` nodes at once, of node_cores cores and node_mem each,
 # ask for `hours` at most, and be `jobs` submitted at a time (0: any number): the limits
-# of each QOS. amd has no AVX-512: NPV computed there differs from cil's in its last digits.
+# of each QOS. node_mem is within the nodes' RealMemory, 257660 MB on cil and 250000 MB
+# on amd; SLURM reads G as 1024 MB. amd has no AVX-512: NPV computed there differs from
+# cil's in its last digits.
 [slurm.partitions]
 cil = { qos = "cil", nodes = 2, node_cores = 64, node_mem = "245G", hours = 48, jobs = 0 }
-amd = { qos = "amd", nodes = 20, node_cores = 128, node_mem = "250G", hours = 36, jobs = 200 }
+amd = { qos = "amd", nodes = 20, node_cores = 128, node_mem = "244G", hours = 36, jobs = 200 }
 
 [slurm.images]
 inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"
