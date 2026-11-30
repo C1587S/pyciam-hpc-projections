@@ -128,11 +128,12 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert jobs("--partition", "amd", "--chain", "c1") == 0
     wave = paths.slurm / "c1" / "wave-01"
     text = (wave / "refa_income-local.sbatch").read_text()
-    assert text.splitlines()[:10] == [
+    assert text.splitlines()[:11] == [
         "#!/bin/bash",
         "#SBATCH --job-name=r1.refa",
         "#SBATCH --account=cil",
         "#SBATCH --partition=amd",
+        "#SBATCH --export=NONE",
         "#SBATCH --ntasks=1",
         "#SBATCH --cpus-per-task=1",
         "#SBATCH --mem=4G",
@@ -149,6 +150,8 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert "#SBATCH --time=0-00:20:00\n" in stores
     gate = (wave / "gate.sbatch").read_text()
     assert "--partition amd --chain c1\n" in gate and "#SBATCH --job-name=r1.gate\n" in gate
+    # no job takes the environment of the shell, or the gate, that submits it
+    assert all("#SBATCH --export=NONE\n" in script.read_text() for script in wave.glob("*.sbatch"))
     assert (paths.logs / "c1").is_dir()
     for script in wave.iterdir():
         subprocess.run(["bash", "-n", str(script)], check=True)
@@ -327,6 +330,7 @@ def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
         ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )
     assert site.command.startswith("apptainer exec --cleanenv --bind {cil}:{cil}:ro,")
+    assert "module load apptainer" in site.setup
     assert "\n" not in site.command and site.command.endswith(" {image} python -u -m pyciam_hpc")
     # --cleanenv would leave the records without them
     for name in manifest.SLURM:

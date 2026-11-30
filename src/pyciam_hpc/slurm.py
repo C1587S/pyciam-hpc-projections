@@ -197,6 +197,8 @@ class _Render:
             f"--job-name={self.paths.run.name}.{name}",
             f"--account={self.slurm.account}",
             f"--partition={self.partition}",
+            # not the environment of the shell that submits, which a gate's is in turn
+            "--export=NONE",
             "--ntasks=1",
             f"--cpus-per-task={cpus}",
             f"--mem={memory(job.mem, cpus)}",

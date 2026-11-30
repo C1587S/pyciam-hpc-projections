@@ -22,7 +22,10 @@ work = "/scratch/midway3/{user}/pyciam-hpc"
 account = "cil"
 # times a chain submits a step before it stops
 rounds = 3
-setup = "module load apptainer"
+# A job starts from the login environment, not from that of the shell that submits it;
+# the system profile defines module where SLURM could not load even that. The log of
+# each job lists the modules it ran with.
+setup = "command -v module > /dev/null || source /etc/profile; module load apptainer; module list"
 # --cleanenv keeps the job's environment out of the image, so the SLURM ids and partition
 # that the execution records keep are passed by name, each when the job has it
 command = """\

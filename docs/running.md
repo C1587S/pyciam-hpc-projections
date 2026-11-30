@@ -58,7 +58,7 @@ python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,caslak
 
 A wave holds the unfinished steps whose inputs are finished: one job for a stage 2 step; for a later step a job that writes its stores, if they are missing, and an array with one element per shard that has unfinished tasks, which runs `cpus` of them at once. The wave's last job, the gate, starts when the others end, whatever their outcome. It writes the next wave and submits it. The chain ends when every step is finished, and the gate fails when a step is still unfinished after `rounds` submissions. One chain at a time per run folder.
 
-Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run>/logs/<chain>/`.
+Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run>/logs/<chain>/`. A job does not take the environment of the shell that submits it (`--export=NONE`), and the package runs in the image with `--cleanenv`.
 
 The site file's `[slurm]` sets the account, `rounds`, the command that runs the package, and the image of each engine. `[slurm.partitions]` gives each partition the cores an array may hold at once. `--partition` takes one or several of them, and the first is the default; with several, as in `cil,amd`, SLURM starts each job where it can start first.
 
