@@ -21,6 +21,7 @@ from pyciam_hpc import deflator, stages
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
 from pyciam_hpc.probe import probe
+from pyciam_hpc.stages.aggregate import by_group
 
 
 def step(paths, kind):
@@ -320,6 +321,25 @@ def test_aggregate_sums_regions_and_writes_the_views(run, model):
     assert list(gadmid.gadmid.values) == [1, 2, 3] and list(coastal.gadmid.values) == [1, 3]
     np.testing.assert_array_equal(gadmid.costs.values, final.costs.values)
     np.testing.assert_array_equal(coastal.costs.values, gadmid.costs.sel(gadmid=[1, 3]).values)
+
+
+def test_sums_add_in_the_order_of_the_chunks_of_the_whole_dimension():
+    big = 2.0**24  # in float32, big + 1 is big and big + 2 is not
+    names = [f"s{i}" for i in range(18)]
+    groups = xr.DataArray([*"aaabbb", *"cd" * 6], dims="x", coords={"x": names}, name="g")
+    values = [big, 1, 1, big, 1, 1, big, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    block = xr.DataArray(
+        np.array([values, values], "float32"), dims=("k", "x"), coords={"x": names}
+    )
+    total = by_group(block, groups, 2)
+    assert total.dtype == "float32" and total.dims == ("k", "g")
+    # a: (big + 1) + 1; b: big + (1 + 1); c: the first four chunks, big, then the next four, 1 + 1
+    np.testing.assert_array_equal(
+        total.sel(g=["a", "b", "c", "d"]).values[0], [big, big + 2, big + 2, 0]
+    )
+    part = by_group(block.isel(x=slice(3, 6)), groups, 2)
+    np.testing.assert_array_equal(part.values, [[big + 2], [big + 2]])
+    assert list(part.g.values) == ["b"]
 
 
 def test_aggregate_converts_to_the_output_dollar_year(run, model):

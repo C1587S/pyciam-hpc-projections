@@ -31,4 +31,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Jobs no longer take the environment of the shell that submits them.
 - A job asks for one partition and its QOS; the RCC refuses a job that names two.
 - refA tasks of one segment or one sample, which pyCIAM's `get_refA` does not run alone.
+- Stage 6 adds the seg_ir of a region in the order the reference finals were added in; in another order their last digits differed.
 - `wall_width2height` is the number earlier runs read from params.json, 1.7000000000000002; with 1.7 the NPV of the protect cases differed in its last digits.

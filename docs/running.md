@@ -34,6 +34,8 @@ Stage 2 steps write a whole store, which appears only once complete. Stages 3 to
 
 Every process gives its numerical libraries one thread, so a job uses one core per process.
 
+Stage 6 adds the seg_ir of a region in float32, where the order of the terms shows in the last digits. It is the order xarray gives a Dask array of the whole store in the chunks of stage 4: the seg_ir of a chunk first, then the chunks four at a time. The reference finals were added this way, and a run of part of the store gives a region the sum the whole store would.
+
 ## Completeness
 
 A task is finished when the chunk files it writes exist. `probe` counts the unfinished tasks and exits 1 if there are any; running a shard again runs only those.
