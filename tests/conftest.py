@@ -112,8 +112,8 @@ setup = ""
 command = "pyciam-hpc"
 
 [slurm.partitions]
-cil = 2
-amd = 4
+cil = {{ qos = "cil", nodes = 1, node_cores = 2, node_mem = "64G", hours = 48, jobs = 0 }}
+amd = {{ qos = "amd-qos", nodes = 2, node_cores = 2, node_mem = "64G", hours = 36, jobs = 6 }}
 
 [slurm.images]
 inequality = "{{project}}/containers/test.sif"

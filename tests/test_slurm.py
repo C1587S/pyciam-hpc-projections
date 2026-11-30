@@ -128,11 +128,12 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert jobs("--partition", "amd", "--chain", "c1") == 0
     wave = paths.slurm / "c1" / "wave-01"
     text = (wave / "refa_income-local.sbatch").read_text()
-    assert text.splitlines()[:11] == [
+    assert text.splitlines()[:12] == [
         "#!/bin/bash",
         "#SBATCH --job-name=r1.refa",
         "#SBATCH --account=cil",
         "#SBATCH --partition=amd",
+        "#SBATCH --qos=amd-qos",
         "#SBATCH --export=NONE",
         "#SBATCH --ntasks=1",
         "#SBATCH --cpus-per-task=1",
@@ -150,15 +151,18 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert "#SBATCH --time=0-00:20:00\n" in stores
     gate = (wave / "gate.sbatch").read_text()
     assert "--partition amd --chain c1\n" in gate and "#SBATCH --job-name=r1.gate\n" in gate
-    # no job takes the environment of the shell, or the gate, that submits it
-    assert all("#SBATCH --export=NONE\n" in script.read_text() for script in wave.glob("*.sbatch"))
+    for script in wave.glob("*.sbatch"):
+        # one partition and its QOS, and not the environment of the shell, or the gate,
+        # that submits the job
+        header = "#SBATCH --partition=amd\n#SBATCH --qos=amd-qos\n#SBATCH --export=NONE\n"
+        assert header in script.read_text()
     assert (paths.logs / "c1").is_dir()
     for script in wave.iterdir():
         subprocess.run(["bash", "-n", str(script)], check=True)
 
 
-def layers():
-    argv = ["--site", "test", "--project", "inequality", "--scenarios", "fulladapt"]
+def layers(scenarios=("fulladapt",)):
+    argv = ["--site", "test", "--project", "inequality", "--scenarios", *scenarios]
     for override in OVERRIDES:
         argv += ["--set", override]
     return [*argv, "--run-id", "r1"]
@@ -249,25 +253,51 @@ def test_a_step_is_submitted_again_for_its_unfinished_shards_until_its_rounds(ru
     assert "refa:income-local: 1 of 4 tasks unfinished" in err
 
 
-def test_an_array_holds_the_cores_of_its_partitions(run, model, capsys):
+def calc_wave(paths, scenarios=("fulladapt",)):
+    """Run what comes before stage 4, whose arrays have three shards of two tasks each."""
+    for kind in ("sliiders", "sliiders-seg", "refa"):
+        for step in [s.name for s in paths.plan() if s.kind == kind and not s.existing]:
+            assert cli.main(["run", *layers(scenarios), step]) == 0
+
+
+def test_an_array_runs_at_once_what_fits_the_nodes_of_its_partition(run, model, capsys):
     paths = run()
-    for kind in ("sliiders", "sliiders-seg"):
-        assert cli.main(["run", *layers(), f"{kind}:income-local"]) == 0
-    assert cli.main(["run", *layers(), "refa:income-local"]) == 0
+    calc_wave(paths)
     script = f"{CALC.replace(':', '_')}.sbatch"
     assert jobs("--chain", "c1") == 0
-    # three columns, three shards of a core each, on the two cores of cil
+    # three shards of a core each, on the one node of two cores of cil
     assert "#SBATCH --array=0-2%2\n" in (paths.slurm / "c1" / "wave-01" / script).read_text()
-    assert jobs("--chain", "c2", "--partition", "cil,amd") == 0
-    wave = paths.slurm / "c2" / "wave-01"
-    text = (wave / script).read_text()
-    assert "#SBATCH --partition=cil,amd\n" in text and "#SBATCH --array=0-2\n" in text
-    assert "--partition cil,amd --chain c2\n" in (wave / "gate.sbatch").read_text()
-    # elements of two cores: one at a time on cil
+    # elements of two cores: one at a time
     capsys.readouterr()
-    assert jobs("--chain", "c3", "--set", "site.slurm.jobs.calc.cpus=2") == 0
+    assert jobs("--chain", "c2", "--set", "site.slurm.jobs.calc.cpus=2") == 0
     assert f"{CALC}: 6 of 6 tasks, 3 of 3 shards of 2 cores\n" in capsys.readouterr().out
+    assert "#SBATCH --array=0-2%1\n" in (paths.slurm / "c2" / "wave-01" / script).read_text()
+    # and one at a time when the node's memory holds one
+    sets = ('site.slurm.partitions.cil.node_mem="8G"', 'site.slurm.jobs.calc.mem="5G"')
+    assert jobs("--chain", "c3", "--set", sets[0], "--set", sets[1]) == 0
     assert "#SBATCH --array=0-2%1\n" in (paths.slurm / "c3" / "wave-01" / script).read_text()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        # the wave's gate, stores job and three elements
+        (["site.slurm.partitions.cil.jobs=4"], "or they take no more jobs"),
+        (['site.slurm.jobs.calc.mem="100G"'], "a job of 1 cores, 100G and 0-00:14:00 fits no"),
+        (
+            ["site.slurm.partitions.cil.hours=1", "site.slurm.jobs.calc.task_seconds=3000"],
+            "a job of 1 cores, 4G and 0-03:30:00 fits no node or time limit of cil",
+        ),
+    ],
+)
+def test_a_wave_stays_within_what_its_partition_takes(run, model, capsys, overrides, message):
+    paths = run()
+    calc_wave(paths)
+    sets = [x for override in overrides for x in ("--set", override)]
+    assert jobs("--chain", "c1", *sets) == 2
+    err = capsys.readouterr().err
+    assert f"pyciam-hpc: {CALC}: a job of " in err and message in err
+    assert not paths.slurm.exists()
 
 
 def test_an_element_runs_as_many_tasks_at_once_as_it_has_cores(run, model):
@@ -293,8 +323,8 @@ def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     run()
     assert jobs("--partition", "gpu") == 2
     assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
-    assert jobs("--partition", "cil,gpu") == 2
-    assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
+    assert jobs("--partition", "cil,amd") == 2
+    assert "partition 'cil,amd' is not one of cil, amd" in capsys.readouterr().err
     assert jobs("--chain", "a/b") == 2
     assert "chain 'a/b'" in capsys.readouterr().err
     paths = run(overrides=['site.slurm.images={other="/x.sif"}'])
@@ -313,8 +343,10 @@ def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
         ('site.slurm.jobs.calc.mem="4GB"', "mem = '4GB' is not like 4G or 500M"),
         ("site.slurm.jobs.calc.shards=0", "task_seconds, shards and cpus must be positive"),
         ("site.slurm.jobs.calc.cpus=0", "task_seconds, shards and cpus must be positive"),
-        ("site.slurm.rounds=0", "rounds and the cores of each partition must be positive"),
-        ("site.slurm.partitions.amd=0", "the cores of each partition must be positive"),
+        ("site.slurm.rounds=0", "rounds must be positive"),
+        ("site.slurm.partitions.amd.nodes=0", "nodes, node_cores and hours must be positive"),
+        ('site.slurm.partitions.amd.qos=""', r"partitions\.amd: qos must not be empty"),
+        ('site.slurm.partitions.amd.node_mem="1T"', "node_mem = '1T' is not like 250G"),
         ("site.slurm.partitions={}", "account and partitions must not be empty"),
     ],
 )
@@ -325,7 +357,13 @@ def test_slurm_settings_are_checked(override, message):
 
 def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
     site = cfg.resolve("rcc", "inequality").site.slurm
-    assert site.account == "cil" and list(site.partitions) == ["cil", "amd"]
+    assert site.account == "cil"
+    # each partition with its own QOS, and no other
+    assert {name: part.qos for name, part in site.partitions.items()} == {
+        "cil": "cil",
+        "amd": "amd",
+    }
+    assert (site.partitions["amd"].nodes, site.partitions["amd"].jobs) == (20, 200)
     assert sorted(site.jobs) == sorted(
         ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )

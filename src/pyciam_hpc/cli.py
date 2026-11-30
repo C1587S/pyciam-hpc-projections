@@ -74,9 +74,7 @@ def main(argv=None):
     run.add_argument("--overwrite", action="store_true", help="start the step's stores again")
     jobs = commands.add_parser("jobs", help="write the SLURM jobs of the steps that can run now")
     _layers(jobs)
-    jobs.add_argument(
-        "--partition", metavar="NAMES", help="one or several, a,b; default: the site's first"
-    )
+    jobs.add_argument("--partition", help="default: the site's first")
     jobs.add_argument("--chain", metavar="ID", help="continue a chain; its gate jobs pass this")
     args = parser.parse_args(argv)
 

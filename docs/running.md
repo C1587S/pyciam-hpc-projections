@@ -51,7 +51,7 @@ Each `run` also leaves a file under `records/<step>/` with its command, times, o
 ```bash
 python -m pyciam_hpc jobs --site rcc --project inequality --scenarios fulladapt
 bash <run>/slurm/<chain>/wave-01/submit.sh
-python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,amd
+python -m pyciam_hpc jobs --site rcc --project inequality --partition amd
 ```
 
 `jobs` runs in the image, where there is no `sbatch`: it writes job scripts under `<run>/slurm/<chain>/` and prints the command that submits them. Nothing is submitted before that command runs.
@@ -60,7 +60,9 @@ A wave holds the unfinished steps whose inputs are finished: one job for a stage
 
 Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run>/logs/<chain>/`. A job does not take the environment of the shell that submits it (`--export=NONE`), and the package runs in the image with `--cleanenv`.
 
-The site file's `[slurm]` sets the account, `rounds`, the command that runs the package, and the image of each engine. `[slurm.partitions]` gives each partition the cores an array may hold at once. `--partition` takes one or several of them, and the first is the default; with several, as in `cil,amd`, SLURM starts each job where it can start first.
+The site file's `[slurm]` sets the account, `rounds`, the command that runs the package, and the image of each engine. `[slurm.partitions]` gives each partition its QOS and what a user's jobs may hold there: nodes, with their cores and memory, hours, and jobs submitted at a time. A job runs in one partition, with its QOS, and an array runs at once the elements that fit those nodes; `jobs` refuses a wave the partition does not take.
+
+`--partition` takes one of them, and the first is the default.
 
 `[slurm.jobs]` gives each kind of step `task_seconds`, the time of one task, its `shards`, and `cpus` and `mem`: an element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. The records give the numbers to set them from.
 

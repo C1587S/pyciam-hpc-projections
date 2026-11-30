@@ -55,13 +55,26 @@ class Job:
 
 
 @dataclass(frozen=True)
+class Partition:
+    """A partition and the QOS its jobs take. A user's jobs may hold `nodes` of its nodes
+    at once, each of node_cores cores and node_mem, ask for `hours` at most, and be
+    `jobs` submitted at a time (0: any number)."""
+
+    qos: str
+    nodes: int
+    node_cores: int
+    node_mem: str
+    hours: int
+    jobs: int = 0
+
+
+@dataclass(frozen=True)
 class Slurm:
-    """How a site runs steps as SLURM jobs. partitions gives the cores an array may hold
-    at once on each, the first being the default; command runs the package and may name
-    the roots, {repo} and {image}."""
+    """How a site runs steps as SLURM jobs. The first partition is the default; command
+    runs the package and may name the roots, {repo} and {image}."""
 
     account: str
-    partitions: typing.Mapping[str, int]
+    partitions: typing.Mapping[str, Partition]
     rounds: int
     setup: str
     command: str
@@ -228,8 +241,17 @@ def _check(config):
 def _check_slurm(slurm):
     if not slurm.account or not slurm.partitions:
         raise ConfigError("site.slurm: account and partitions must not be empty")
-    if slurm.rounds < 1 or min(slurm.partitions.values()) < 1:
-        raise ConfigError("site.slurm: rounds and the cores of each partition must be positive")
+    if slurm.rounds < 1:
+        raise ConfigError("site.slurm: rounds must be positive")
+    for name, part in slurm.partitions.items():
+        where = f"site.slurm.partitions.{name}"
+        if not part.qos or min(part.nodes, part.node_cores, part.hours) < 1 or part.jobs < 0:
+            raise ConfigError(
+                f"{where}: qos must not be empty, nodes, node_cores and hours must be "
+                "positive, and jobs not negative"
+            )
+        if not MEMORY.fullmatch(part.node_mem):
+            raise ConfigError(f"{where}.node_mem = {part.node_mem!r} is not like 250G")
     for kind, job in slurm.jobs.items():
         if min(job.task_seconds, job.shards, job.cpus) < 1:
             raise ConfigError(
