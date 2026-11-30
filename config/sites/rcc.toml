@@ -23,7 +23,16 @@ account = "cil"
 # times a chain submits a step before it stops
 rounds = 3
 setup = "module load apptainer"
-command = "apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} --env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 {image} python -u -m pyciam_hpc"
+# --cleanenv keeps the job's environment out of the image, so the SLURM ids and partition
+# that the execution records keep are passed by name, each when the job has it
+command = """\
+apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} \
+--env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 \
+${SLURM_JOB_ID:+--env SLURM_JOB_ID=$SLURM_JOB_ID} \
+${SLURM_ARRAY_JOB_ID:+--env SLURM_ARRAY_JOB_ID=$SLURM_ARRAY_JOB_ID} \
+${SLURM_ARRAY_TASK_ID:+--env SLURM_ARRAY_TASK_ID=$SLURM_ARRAY_TASK_ID} \
+${SLURM_JOB_PARTITION:+--env SLURM_JOB_PARTITION=$SLURM_JOB_PARTITION} \
+{image} python -u -m pyciam_hpc"""
 
 # The cores an array may hold at once on each partition; the first is the default.
 # cil has 2 nodes of 64 cores and 251 GB; amd nodes have 128 cores and 256 GB, without

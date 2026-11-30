@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from conftest import OVERRIDES
 
-from pyciam_hpc import cli, slurm
+from pyciam_hpc import cli, manifest, slurm
 from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 
@@ -191,7 +191,9 @@ def test_submitting_a_wave_chains_its_jobs(run, model, tmp_path, monkeypatch):
 
 def test_a_gate_submits_the_wave_it_wrote(run, model, tmp_path):
     fake = tmp_path / "fake"
-    paths = run(overrides=[f'site.slurm.command="{fake}"'])
+    # a command that passes on what the job has of SLURM's variables, as the rcc site's does
+    passed = " ".join(f"${{{name}:+--env {name}=${name}}}" for name in manifest.SLURM[:2])
+    paths = run(overrides=[f'site.slurm.command="{fake} {passed}"'])
     following = paths.slurm / "c1" / "wave-02"
     # in place of the package: the next wave, whose submission leaves a mark
     fake.write_text(
@@ -201,8 +203,10 @@ def test_a_gate_submits_the_wave_it_wrote(run, model, tmp_path):
     fake.chmod(0o755)
     slurm.write_wave(paths.config, paths, ["--run-id", "r1"], chain="c1", log=lambda _: None)
     gate = paths.slurm / "c1" / "wave-01" / "gate.sbatch"
-    subprocess.run(["bash", str(gate)], check=True)
-    assert (tmp_path / "asked").read_text() == "jobs --run-id r1 --partition cil --chain c1\n"
+    env = {k: v for k, v in subprocess.os.environ.items() if not k.startswith("SLURM_")}
+    subprocess.run(["bash", str(gate)], check=True, env={**env, "SLURM_JOB_ID": "77"})
+    asked = "--env SLURM_JOB_ID=77 jobs --run-id r1 --partition cil --chain c1\n"
+    assert (tmp_path / "asked").read_text() == asked
     assert (tmp_path / "submitted").read_text() == f"{following}/submit.sh\n"
     # a gate that finds nothing more to submit ends well; one that stops fails
     fake.write_text("#!/bin/bash\nexit 0\n")
@@ -323,4 +327,8 @@ def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
         ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )
     assert site.command.startswith("apptainer exec --cleanenv --bind {cil}:{cil}:ro,")
+    assert "\n" not in site.command and site.command.endswith(" {image} python -u -m pyciam_hpc")
+    # --cleanenv would leave the records without them
+    for name in manifest.SLURM:
+        assert f" ${{{name}:+--env {name}=${name}}} " in site.command
     assert site.images["inequality"].endswith("-inequality.sif")

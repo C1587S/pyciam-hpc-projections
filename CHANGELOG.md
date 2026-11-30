@@ -25,4 +25,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Jobs pass their SLURM ids and partition into the image; with `--cleanenv` alone the execution records had none.
 - `wall_width2height` is the number earlier runs read from params.json, 1.7000000000000002; with 1.7 the NPV of the protect cases differed in its last digits.
