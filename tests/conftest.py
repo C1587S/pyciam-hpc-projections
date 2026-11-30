@@ -172,6 +172,9 @@ def get_refa(fts_map, output_path, econ_input_path, slr_input_path, params, **kw
 
     segs, samples = fts_map
     assert set(segs) <= set(xr.open_zarr(econ_input_path).seg.values)
+    # as pyCIAM, which squeezes a dimension of one element away before it selects on it
+    if len(segs) == 1 or len(samples) == 1:
+        raise KeyError("'seg' is not a valid dimension or coordinate")
     values = [[refa_value(seg, sample) for sample in samples] for seg in segs]
     refa = xr.DataArray(
         values, dims=("seg", "sample"), coords={"seg": segs, "sample": samples}, name="refA"

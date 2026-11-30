@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 
@@ -179,6 +180,16 @@ def _pool(make, tasks, workers):
             # a process that dies, out of memory for one, takes the pool's other tasks with it
             except BrokenProcessPool as e:
                 yield futures[future], f"failed: {type(e).__name__}: {str(e)[:300]}", 0.0, 0, None
+
+
+def with_another(values, others, what):
+    """values, with one more of the others when there is only one."""
+    if len(values) != 1:
+        return values
+    rest = [v for v in others if v != values[0]]
+    if not rest:
+        raise StepError(f"pyCIAM does not run one {what} alone, and the store has no other")
+    return np.array([values[0], rest[0]])
 
 
 def params(config):

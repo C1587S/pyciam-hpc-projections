@@ -133,6 +133,45 @@ def test_refa_is_written_in_whole_chunks_by_pyciam(run, model):
     assert probe(runner.store, "refA").complete
 
 
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        ["chunks.refa_seg=1", "chunks.seg=1"],
+        ["chunks.sample=1", "chunks.optimize_sample=1"],
+        ["chunks.refa_seg=1", "chunks.seg=1", "chunks.sample=1", "chunks.optimize_sample=1"],
+    ],
+)
+def test_tasks_of_one_segment_or_one_sample_keep_their_dimensions(run, model, chunks):
+    paths = run(overrides=chunks)
+    run_all(paths)
+    scenario = paths.config.scenarios[0]
+    refa = xr.open_zarr(paths.refa(scenario), chunks=None).refA
+    # pyCIAM's get_refA does not run one segment or one sample alone
+    assert refa.shape == (len(SAMPLES), len(set(SEGS))) and refa.dims == ("sample", "seg")
+    for seg in refa.seg.values:
+        for sample in SAMPLES:
+            assert float(refa.sel(seg=seg, sample=sample)) == refa_value(seg, sample)
+    ds = xr.open_zarr(paths.costs_by_case(scenario), chunks=None)
+    cell = {"seg_ir": SEG_IRS[3], "scenario": "tlim3.0", "sample": 5, "ssp": "SSP3", "iam": "OECD"}
+    assert float(ds.npv.isel(case=4).sel(cell)) == npv_value(
+        4, SEG_IRS[3], "tlim3.0", 5, *("SSP3", "OECD")
+    )
+    for name in ("costs", "npv", "optimal_case"):
+        assert probe(paths.costs_by_case(scenario), name).complete
+    assert ds.npv.notnull().all() and ds.costs.notnull().all()
+    final = xr.open_zarr(paths.final(scenario), chunks=None).costs
+    assert final.notnull().all() and probe(paths.final(scenario), "costs").complete
+
+
+def test_a_lone_segment_runs_with_another_of_the_store():
+    assert list(stages.with_another(["b"], ["a", "b", "c"], "segment")) == ["b", "a"]
+    assert list(stages.with_another(np.array([3]), np.arange(1, 7), "sample")) == [3, 1]
+    pair = np.array(["a", "b"])
+    assert stages.with_another(pair, ["a", "b", "c"], "segment") is pair
+    with pytest.raises(stages.StepError, match="does not run one segment alone"):
+        stages.with_another(["a"], ["a"], "segment")
+
+
 def pool(name, **kwargs):
     """What builds the runner of a step in each process of a pool."""
     layers = ("test", "inequality", None, OVERRIDES, ["fulladapt"], [])

@@ -29,4 +29,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Jobs pass their SLURM ids and partition into the image; with `--cleanenv` alone the execution records had none.
 - Jobs no longer take the environment of the shell that submits them.
 - A job asks for one partition and its QOS; the RCC refuses a job that names two.
+- refA tasks of one segment or one sample, which pyCIAM's `get_refA` does not run alone.
 - `wall_width2height` is the number earlier runs read from params.json, 1.7000000000000002; with 1.7 the NPV of the protect cases differed in its last digits.
