@@ -53,13 +53,14 @@ inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif
 # task_seconds is the time of one task, a store step being one: a job asks for twice
 # its tasks' time plus ten minutes. shards is the size of a step's array; an element runs
 # cpus tasks at once, each in a process with a core and mem of its own. stores is the
-# job that writes a task step's empty stores.
+# job that writes a task step's empty stores. calc's task_seconds is with the 64 cores of
+# a cil node busy; a task alone takes half.
 [slurm.jobs]
 gate = { task_seconds = 300, mem = "4G" }
-stores = { task_seconds = 300, mem = "8G" }
-sliiders = { task_seconds = 60, mem = "16G" }
-sliiders-seg = { task_seconds = 60, mem = "16G" }
+stores = { task_seconds = 60, mem = "4G" }
+sliiders = { task_seconds = 10, mem = "2G" }
+sliiders-seg = { task_seconds = 20, mem = "4G" }
 refa = { task_seconds = 120, mem = "3G", shards = 16, cpus = 16 }
-calc = { task_seconds = 54, mem = "3G", shards = 64, cpus = 16 }
+calc = { task_seconds = 84, mem = "3G", shards = 64, cpus = 16 }
 optimize = { task_seconds = 15, mem = "3G", shards = 16, cpus = 16 }
 aggregate = { task_seconds = 900, mem = "32G", shards = 10 }
