@@ -38,12 +38,12 @@ ${SLURM_JOB_PARTITION:+--env SLURM_JOB_PARTITION=$SLURM_JOB_PARTITION} \
 {image} python -u -m pyciam_hpc"""
 
 # The cores an array may hold at once on each partition; the first is the default.
-# cil has 2 nodes of 64 cores and 251 GB; amd nodes have 128 cores and 256 GB, without
-# AVX-512; caslake nodes have 48 cores.
+# cil has 2 nodes of 64 cores and 251 GB. amd nodes have 128 cores and 256 GB, and its
+# QOS allows a user 2,560 cores on 20 nodes and 200 submitted jobs. amd has no AVX-512:
+# NPV computed there differs from cil's in its last digits.
 [slurm.partitions]
 cil = 128
 amd = 1024
-caslake = 480
 
 [slurm.images]
 inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"

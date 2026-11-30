@@ -51,7 +51,7 @@ Each `run` also leaves a file under `records/<step>/` with its command, times, o
 ```bash
 python -m pyciam_hpc jobs --site rcc --project inequality --scenarios fulladapt
 bash <run>/slurm/<chain>/wave-01/submit.sh
-python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,caslake
+python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,amd
 ```
 
 `jobs` runs in the image, where there is no `sbatch`: it writes job scripts under `<run>/slurm/<chain>/` and prints the command that submits them. Nothing is submitted before that command runs.

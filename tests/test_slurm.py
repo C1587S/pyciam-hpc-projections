@@ -291,10 +291,10 @@ def test_an_element_runs_as_many_tasks_at_once_as_it_has_cores(run, model):
 
 def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     run()
-    assert jobs("--partition", "caslake") == 2
-    assert "partition 'caslake' is not one of cil, amd" in capsys.readouterr().err
-    assert jobs("--partition", "cil,caslake") == 2
-    assert "partition 'caslake' is not one of cil, amd" in capsys.readouterr().err
+    assert jobs("--partition", "gpu") == 2
+    assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
+    assert jobs("--partition", "cil,gpu") == 2
+    assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
     assert jobs("--chain", "a/b") == 2
     assert "chain 'a/b'" in capsys.readouterr().err
     paths = run(overrides=['site.slurm.images={other="/x.sif"}'])
@@ -325,7 +325,7 @@ def test_slurm_settings_are_checked(override, message):
 
 def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
     site = cfg.resolve("rcc", "inequality").site.slurm
-    assert site.account == "cil" and list(site.partitions) == ["cil", "amd", "caslake"]
+    assert site.account == "cil" and list(site.partitions) == ["cil", "amd"]
     assert sorted(site.jobs) == sorted(
         ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
     )
