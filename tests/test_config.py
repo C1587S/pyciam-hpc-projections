@@ -57,6 +57,10 @@ def test_layers_in_order():
     assert smoke.chunks.sample == 100
     over = cfg.resolve("rcc", "inequality", "smoke", ["subset.samples=3"])
     assert over.subset.samples == 3
+    # whole segments, each once, with every sample
+    segments = cfg.resolve("rcc", "inequality", subset="milestone1").subset.segments
+    assert len(segments) == 304 and list(segments) == sorted(set(segments))
+    assert cfg.resolve("rcc", "inequality", subset="milestone1").subset.samples == 0
 
 
 @pytest.mark.parametrize(
@@ -106,7 +110,9 @@ def test_missing_key_fails(config_dir):
 def test_unknown_layer_names_list_the_known_ones():
     with pytest.raises(ConfigError, match=re.escape("no sites/midway2.toml; known: local, rcc")):
         cfg.resolve("midway2", "inequality")
-    with pytest.raises(ConfigError, match=re.escape("no subsets/tiny.toml; known: smoke")):
+    with pytest.raises(
+        ConfigError, match=re.escape("no subsets/tiny.toml; known: milestone1, smoke")
+    ):
         cfg.resolve("rcc", "inequality", "tiny")
 
 

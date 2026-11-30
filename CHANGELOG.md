@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pyciam-hpc run --workers N`: the tasks of a shard N at a time, each in a process with one thread.
 - SLURM array elements of several cores, sized by the nodes of their partition.
 - A wave's arrays shared among several partitions.
+- Subset `milestone1`: 304 whole segments around impact regions of every stratum, with every sample.
 - Inequality image `pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif` in `/project/cil/coastal/pyciam/containers/`, sha256 `24fbd254425309df5ec2a7da3d555e897e484316f59844a2681f123e925d7f74`.
 
 ### Fixed
