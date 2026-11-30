@@ -6,7 +6,8 @@ own. Its gate runs when the wave's jobs end, writes the next wave and submits it
 every step is finished or one is still unfinished after its rounds. sbatch runs outside
 the image, so the package writes the scripts and a shell script submits them.
 
-A job runs in one partition, with that partition's QOS.
+A job runs in one partition, with that partition's QOS. When a run names several, the
+first takes the single jobs and the elements of the wave's arrays are shared among them.
 """
 
 import collections
@@ -86,11 +87,13 @@ def _work(runner, shards):
 
 def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     """Write the next wave of a chain, a new one if none is given, and return the script
-    that submits it; None when every step is finished."""
+    that submits it; None when every step is finished. partition names one, or several
+    as a,b."""
     slurm = _settings(config)
-    names = [partition or next(iter(slurm.partitions))]
-    if names[0] not in slurm.partitions:
-        raise ConfigError(f"partition {names[0]!r} is not one of {', '.join(slurm.partitions)}")
+    names = list(dict.fromkeys((partition or next(iter(slurm.partitions))).split(",")))
+    for name in names:
+        if name not in slurm.partitions:
+            raise ConfigError(f"partition {name!r} is not one of {', '.join(slurm.partitions)}")
     chain = chain or datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
     if not RUN_ID.fullmatch(chain):
         raise ConfigError(f"chain {chain!r}: letters, digits, '.', '_' and '-' only")
@@ -101,9 +104,7 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     if not ready and not waiting:
         log("every step is finished")
         return None
-    spent = [
-        w for w in ready if sum((d / f"{w.file}.sbatch").exists() for d in waves) >= slurm.rounds
-    ]
+    spent = [w for w in ready if sum(_submitted(d, w, slurm) for d in waves) >= slurm.rounds]
     if spent:
         lines = [f"{w.step.name}: {w.left} of {w.total} tasks unfinished" for w in spent]
         raise Stopped(
@@ -130,12 +131,15 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
             parts = room.share(work.step.name, work.elements, job, cpus, work.tasks)
         else:
             parts = [(room.single(work.step.name, job), ())]
-        ((part, elements),) = parts
-        at_once = room.at_once(part, cpus, job.mem)
-        scripts[f"{work.file}.sbatch"] = render.step(work, part, elements, at_once)
-        submit += [_sbatch(f"{after}{work.file}.sbatch", name)]
+        for part, elements in parts:
+            # a step's one script keeps its name; the scripts of a split array say where
+            script = f"{work.file}.sbatch" if len(parts) == 1 else f"{work.file}.{part}.sbatch"
+            scripts[script] = render.step(work, part, elements, room.at_once(part, cpus, job.mem))
+            submit += [_sbatch(f"{after}{script}", name if len(parts) == 1 else f"{name} {part}")]
         size = f"{len(work.elements)} of {work.n} shards" if work.elements else "1 job"
         size += f" of {cpus} cores" if cpus > 1 else ""
+        if len(names) > 1 and work.elements:
+            size += ": " + ", ".join(f"{len(elements)} on {part}" for part, elements in parts)
         lines.append(f"  {work.step.name}: {work.left} of {work.total} tasks, {size}")
     submit += [_sbatch('--dependency=afterany:$(IFS=:; echo "${ids[*]}") gate.sbatch', "gate")]
 
@@ -155,6 +159,12 @@ def _settings(config):
     if config.site.slurm is None:
         raise ConfigError(f"sites/{config.site.name}.toml has no [slurm]")
     return config.site.slurm
+
+
+def _submitted(wave, work, slurm):
+    """Whether a wave holds a script of a step's jobs, in one array or one per partition."""
+    names = [f"{work.file}.sbatch", *(f"{work.file}.{part}.sbatch" for part in slurm.partitions)]
+    return any((wave / name).exists() for name in names)
 
 
 def _sbatch(arguments, label):
@@ -201,8 +211,8 @@ def ranges(elements):
 
 
 class _Room:
-    """What the partition of a wave takes: jobs that fit its nodes and time limit, as
-    many as a user may have submitted."""
+    """What the partitions of a wave take: jobs that fit their nodes and time limit, as
+    many as a user may have submitted, and array elements by the rounds they would wait."""
 
     def __init__(self, slurm, names):
         self.partitions = {name: slurm.partitions[name] for name in names}
@@ -238,7 +248,8 @@ class _Room:
 
     def share(self, label, elements, job, cpus, tasks):
         """An array's elements by partition, as [(partition, elements)]. Each goes where it
-        waits for the fewest rounds of elements."""
+        waits for the fewest rounds of elements, the earlier partition on a tie, so the
+        first partitions fill before the others."""
         shared = collections.defaultdict(list)
         for element in elements:
             best = None

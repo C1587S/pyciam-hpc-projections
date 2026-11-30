@@ -11,6 +11,7 @@ from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 
 CALC = "calc:income-local.climate-local"
+SET_AMD_JOBS = ("--set", "site.slurm.partitions.amd.jobs=1")
 AGGREGATE = "aggregate:income-local.climate-local"
 ARRAY = re.compile(r"^#SBATCH --array=([\d,-]+)(%\d+)?$", re.MULTILINE)
 
@@ -300,6 +301,115 @@ def test_a_wave_stays_within_what_its_partition_takes(run, model, capsys, overri
     assert not paths.slurm.exists()
 
 
+def test_several_partitions_share_the_arrays_of_a_wave(run, model, capsys):
+    paths = run(["fulladapt", "glocal"])
+    both = ("fulladapt", "glocal")
+    calc_wave(paths, both)
+    capsys.readouterr()
+    assert jobs("--chain", "c1", "--partition", "cil,amd", scenarios=both) == 0
+    out = capsys.readouterr().out
+    first, second = (f"calc_{s.id}" for s in paths.config.scenarios)
+    # cil runs two elements at once and amd four: the first array fills cil and goes on
+    # to amd, which also has room for the whole second one
+    assert "6 of 6 tasks, 3 of 3 shards: 2 on cil, 1 on amd\n" in out
+    assert "6 of 6 tasks, 3 of 3 shards: 3 on amd\n" in out
+    wave = paths.slurm / "c1" / "wave-01"
+    assert {p.name for p in wave.glob("calc_*.sbatch")} == {
+        f"{first}.stores.sbatch",
+        f"{first}.cil.sbatch",
+        f"{first}.amd.sbatch",
+        f"{second}.stores.sbatch",
+        f"{second}.sbatch",
+    }
+    headers = {
+        f"{first}.cil.sbatch": ("cil", "cil", "0-1"),
+        f"{first}.amd.sbatch": ("amd", "amd-qos", "2"),
+        f"{second}.sbatch": ("amd", "amd-qos", "0-2"),
+    }
+    for name, (partition, qos, array) in headers.items():
+        text = (wave / name).read_text()
+        assert f"#SBATCH --partition={partition}\n#SBATCH --qos={qos}\n" in text
+        assert f"#SBATCH --array={array}\n" in text
+    # single jobs go to the first partition, and the gate asks for both again
+    for name in ("gate.sbatch", f"{first}.stores.sbatch", f"{second}.stores.sbatch"):
+        assert "#SBATCH --partition=cil\n#SBATCH --qos=cil\n" in (wave / name).read_text()
+    assert "--partition cil,amd --chain c1\n" in (wave / "gate.sbatch").read_text()
+    assert not any("--partition=cil,amd" in p.read_text() for p in wave.glob("*.sbatch"))
+
+    # amd takes one more job: the rest stay on cil
+    shared = ("--partition", "cil,amd")
+    assert jobs("--chain", "c2", *shared, *SET_AMD_JOBS, scenarios=both) == 0
+    assert "3 of 3 shards: 2 on cil, 1 on amd\n" in capsys.readouterr().out
+    text = (paths.slurm / "c2" / "wave-01" / f"{second}.sbatch").read_text()
+    assert "#SBATCH --partition=cil\n" in text and "#SBATCH --array=0-2%2\n" in text
+    # what cil does not take goes to amd, single jobs apart
+    sets = ["--set", "site.slurm.partitions.cil.hours=1", "--set"]
+    sets += ["site.slurm.jobs.calc.task_seconds=3000"]
+    assert jobs("--chain", "c3", *shared, *sets, scenarios=both) == 0
+    assert capsys.readouterr().out.count("3 of 3 shards: 3 on amd\n") == 2
+    # amd alone does not take the wave: its gate, two stores jobs and six elements
+    assert jobs("--chain", "c4", "--partition", "amd", scenarios=both) == 2
+    assert "or they take no more jobs" in capsys.readouterr().err
+    assert not (paths.slurm / "c4").exists()
+
+
+def test_a_split_array_waits_for_its_stores_and_counts_its_rounds(
+    run, model, tmp_path, monkeypatch, capsys
+):
+    paths = run()
+    for kind in ("sliiders", "sliiders-seg"):
+        assert cli.main(["run", *layers(), f"{kind}:income-local"]) == 0
+    # cil runs one element at once, so the second of refA's two goes to amd
+    argv = ["--chain", "c1", "--partition", "cil,amd"]
+    argv += ["--set", "site.slurm.partitions.cil.node_cores=1"]
+    assert jobs(*argv) == 0
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "sbatch").write_text(
+        f'#!/bin/bash\necho "$@" >> {tmp_path}/asked\n'
+        f'echo "$((100 + $(wc -l < {tmp_path}/asked)));cluster"\n'
+    )
+    (bin_dir / "sbatch").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{subprocess.os.environ['PATH']}")
+    wave = paths.slurm / "c1" / "wave-01"
+    subprocess.run(["bash", str(wave / "submit.sh")], check=True, capture_output=True)
+    after = "--parsable --dependency=afterok:101 --kill-on-invalid-dep=yes refa_income-local"
+    assert (tmp_path / "asked").read_text().splitlines() == [
+        "--parsable refa_income-local.stores.sbatch",
+        f"{after}.cil.sbatch",
+        f"{after}.amd.sbatch",
+        "--parsable --dependency=afterany:101:102:103 gate.sbatch",
+    ]
+    assert (wave / "jobs.txt").read_text().splitlines() == [
+        "101 refa:income-local stores",
+        "102 refa:income-local cil",
+        "103 refa:income-local amd",
+        "104 gate",
+    ]
+    # its jobs do not run: the next wave is its second round, and there is no third
+    assert jobs(*argv) == 0
+    capsys.readouterr()
+    assert jobs(*argv) == 1
+    assert "unfinished after 2 rounds" in capsys.readouterr().err
+
+
+def test_a_chain_on_several_partitions_runs_every_step(run, model, capsys):
+    paths = run()
+    argv = ["--partition", "cil,amd", "--set", "site.slurm.partitions.cil.node_cores=1"]
+    assert jobs(*argv) == 0
+    submit, split = first_wave(paths), set()
+    while submit:
+        split |= {p.name.removesuffix(".amd.sbatch") for p in submit.parent.glob("*.amd.sbatch")}
+        code, submit = run_wave(submit)
+        assert code == 0
+    assert capsys.readouterr().out.endswith("every step is finished\n")
+    assert split == {
+        "refa_income-local",
+        CALC.replace(":", "_"),
+        CALC.replace("calc:", "optimize_"),
+    }
+
+
 def test_an_element_runs_as_many_tasks_at_once_as_it_has_cores(run, model):
     paths = run()
     for kind in ("sliiders", "sliiders-seg", "refa", "calc", "optimize"):
@@ -323,8 +433,8 @@ def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     run()
     assert jobs("--partition", "gpu") == 2
     assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
-    assert jobs("--partition", "cil,amd") == 2
-    assert "partition 'cil,amd' is not one of cil, amd" in capsys.readouterr().err
+    assert jobs("--partition", "cil,gpu") == 2
+    assert "partition 'gpu' is not one of cil, amd" in capsys.readouterr().err
     assert jobs("--chain", "a/b") == 2
     assert "chain 'a/b'" in capsys.readouterr().err
     paths = run(overrides=['site.slurm.images={other="/x.sif"}'])

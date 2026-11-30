@@ -51,7 +51,7 @@ Each `run` also leaves a file under `records/<step>/` with its command, times, o
 ```bash
 python -m pyciam_hpc jobs --site rcc --project inequality --scenarios fulladapt
 bash <run>/slurm/<chain>/wave-01/submit.sh
-python -m pyciam_hpc jobs --site rcc --project inequality --partition amd
+python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,amd
 ```
 
 `jobs` runs in the image, where there is no `sbatch`: it writes job scripts under `<run>/slurm/<chain>/` and prints the command that submits them. Nothing is submitted before that command runs.
@@ -62,7 +62,7 @@ Each wave folder keeps its scripts and `jobs.txt`, the job ids; logs go to `<run
 
 The site file's `[slurm]` sets the account, `rounds`, the command that runs the package, and the image of each engine. `[slurm.partitions]` gives each partition its QOS and what a user's jobs may hold there: nodes, with their cores and memory, hours, and jobs submitted at a time. A job runs in one partition, with its QOS, and an array runs at once the elements that fit those nodes; `jobs` refuses a wave the partition does not take.
 
-`--partition` takes one of them, and the first is the default.
+`--partition` takes one or several of them, and the first is the default. With several, as in `cil,amd`, the first takes the single jobs and the elements of each array are shared: an element goes to the first partition that runs it at once with those already placed, so cil fills before amd.
 
 `[slurm.jobs]` gives each kind of step `task_seconds`, the time of one task, its `shards`, and `cpus` and `mem`: an element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. The records give the numbers to set them from.
 
