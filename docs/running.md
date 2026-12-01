@@ -78,3 +78,17 @@ apptainer exec --cleanenv --bind /project/cil,/scratch/midway3 \
     --env PYTHONPATH=$PWD/src --env PYTHONDONTWRITEBYTECODE=1 $IMG \
     python -m pyciam_hpc run --site rcc --project inequality sliiders:income-local
 ```
+
+## Reference runs
+
+```bash
+python -m pyciam_hpc jobs --site rcc --project inequality --subset milestone1 --partition cil
+```
+
+On cil, subset `milestone1` gives what earlier runs gave, bit for bit: the two input stores of stage 2, fulladapt's costs and optimal case, and glocal's final and views on the 136 impact regions the subset covers in full. Three results differ in their last digit:
+
+- refA, in 71 of 304,000 cells, by one unit in the last place. pyCIAM interpolates sea level between the years of the SLR store with SciPy, and 1.18.0 computes it as a weighted mean of the two years; the earlier refA is what `y_lo + slope * (x - x_lo)` gives.
+- fulladapt's NPV, at 4 pairs of seg_ir and sample, each on one of those refA cells, by 3e-16 of its value.
+- global's final, in 6 of 117,504,000 cells, by one unit in the last place of float32.
+
+On amd NPV differs in more cells, as under Manifest.
