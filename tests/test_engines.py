@@ -30,10 +30,21 @@ def test_engine_is_a_pinned_group(path):
     assert len(sources[0]["rev"]) == 40
 
 
-def test_the_inequality_engine_lists_what_the_stages_import():
+@pytest.mark.parametrize("path", ENGINES, ids=lambda p: p.stem)
+def test_an_engine_lists_what_its_stages_import(path):
     imported = set()
-    for path in (ROOT / "src" / "pyciam_hpc" / "stages").glob("*.py"):
-        for module, names in re.findall(r"from (pyCIAM[\w.]*) import ([\w, ]+)", path.read_text()):
-            imported |= {f"{module}.{name.strip()}" for name in names.split(",")}
-    engine = tomllib.loads((ROOT / "config" / "engines" / "inequality.toml").read_text())
-    assert imported == set(engine["requires"])
+    for module in (ROOT / "src" / "pyciam_hpc" / "stages").glob("*.py"):
+        text = module.read_text()
+        engines = re.search(r"^ENGINES = \((.*)\)$", text, re.MULTILINE)
+        if engines is None or f'"{path.stem}"' not in engines.group(1):
+            continue
+        for source, names in re.findall(r"from (pyCIAM[\w.]*) import ([\w, ]+)", text):
+            imported |= {f"{source}.{name.strip()}" for name in names.split(",")}
+    assert imported == set(tomllib.loads(path.read_text())["requires"])
+
+
+def test_every_stage_module_names_its_engines():
+    for module in (ROOT / "src" / "pyciam_hpc" / "stages").glob("*.py"):
+        text = module.read_text()
+        if module.name != "__init__.py":
+            assert re.search(r"^ENGINES = \(.+\)$", text, re.MULTILINE), module.name

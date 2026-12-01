@@ -6,6 +6,8 @@ from pyciam_hpc import registry
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.stages import StoreStep
 
+ENGINES = ("inequality",)
+
 # pyCIAM's collapse reads the exposure cross-section, observed in 2014, under these names
 RENAMES = {"K_2014": "K_2019", "pop_2014": "pop_2019"}
 RHO_YEARS = slice(2000, 2014)

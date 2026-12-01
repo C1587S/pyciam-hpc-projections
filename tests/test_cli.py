@@ -22,3 +22,10 @@ def test_plan_prints_each_stage(capsys):
 def test_config_errors_exit_2(capsys):
     assert cli.main(["plan", "--site", "rcc", "--project", "inequality", "--set", "x=1"]) == 2
     assert "the config files set no x" in capsys.readouterr().err
+
+
+def test_plan_says_which_input_is_not_set(capsys):
+    assert cli.main(["plan", "--site", "rcc", "--project", "regional-scc"]) == 0
+    out = capsys.readouterr().out
+    assert "reads  samples: " in out
+    assert "reads  coastal_gadmids: inputs.coastal_gadmids is not set" in out

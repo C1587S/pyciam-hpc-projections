@@ -23,9 +23,11 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 | 5 | `optimize:<scenario id>` | the least-cost case of each segment, in the same store |
 | 6 | `aggregate:<scenario id>` | the output cases by impact region, with the gadmid views |
 
-The stages do not produce the SLR stores; a project gives them as existing results.
+Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. The inequality project gives its SLR stores as existing results.
 
-Stage 2 steps write a whole store, which appears only once complete. Stages 3 to 6 fill their stores in tasks of whole chunks:
+A step runs with the engines its stage calls: stage 1 with `regional-scc`, stages 2 to 6 with `inequality`.
+
+Stage 2 steps write a whole store, which appears only once complete. Stages 1 and 3 to 6 fill their stores in tasks of whole chunks:
 
 - `--template` writes the empty stores and stops;
 - `--shard K/N` runs the unfinished tasks of shard K of N. Shards never share a chunk, so they run at the same time;
@@ -40,7 +42,7 @@ Stage 6 adds the seg_ir of a region in float32, where the order of the terms sho
 
 A task is finished when the chunk files it writes exist. `probe` counts the unfinished tasks and exits 1 if there are any; running a shard again runs only those.
 
-Stage 4 refuses a task whose refA is not written, stage 5 a segment stage 4 has not finished, and stage 6 null costs.
+Stage 1 refuses nulls in the samples it keeps, stage 4 a task whose refA is not written, stage 5 a segment stage 4 has not finished, and stage 6 null costs.
 
 ## Manifest
 

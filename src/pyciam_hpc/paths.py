@@ -237,7 +237,11 @@ class RunPaths:
             reads it is refused when it runs, so a plan can be made without it."""
             return self.input(name) if name in self.config.inputs else None
 
-        add(1, "slr", {}, {"slr": self.slr("local")})
+        # a project that gives the store of SSP samples builds its SLR store from it
+        reads = {}
+        if "slr_samples" in self.config.inputs:
+            reads = {"samples": self.input("slr_samples"), "sliiders_ir": given("sliiders_ir")}
+        add(1, "slr", reads, {"slr": self.slr("local")})
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
 

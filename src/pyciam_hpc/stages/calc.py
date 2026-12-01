@@ -9,6 +9,8 @@ from pyciam_hpc import probe, stages, zarrio
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.tasks import TaskGrid
 
+ENGINES = ("inequality",)
+
 
 def segment_of(region):
     """The segment of a seg_ir name, as pyCIAM derives it."""

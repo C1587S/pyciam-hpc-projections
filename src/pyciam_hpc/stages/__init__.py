@@ -211,9 +211,10 @@ def scenarios(config, slr):
 
 def load(config, paths, step):
     """The runner of a step of the plan."""
-    from pyciam_hpc.stages import aggregate, calc, inputs, optimize, refa
+    from pyciam_hpc.stages import aggregate, calc, inputs, optimize, refa, slr
 
     kinds = {
+        "slr": slr.SiteSeaLevel,
         "sliiders": inputs.IRStore,
         "sliiders-seg": inputs.SegStore,
         "refa": refa.Refa,
@@ -223,11 +224,16 @@ def load(config, paths, step):
     }
     if step.existing:
         raise ConfigError(f"{step.name} is an existing result and does not run")
-    if step.kind not in kinds:
-        raise ConfigError(f"{step.name}: the stages do not produce it; give it under [existing]")
+    runner = kinds.get(step.kind)
+    # each stage module names the engines whose pyCIAM it calls
+    if runner is None or config.engine not in sys.modules[runner.__module__].ENGINES:
+        raise ConfigError(
+            f"{step.name}: the stages do not produce it with the {config.engine} engine; "
+            "give it under [existing]"
+        )
     for name, path in step.reads.items():
         if path is None:
             raise ConfigError(f"{step.name} reads inputs.{name}, which is not set")
         if not Path(path).exists():
             raise ConfigError(f"{step.name} reads {name}, which does not exist: {path}")
-    return kinds[step.kind](config, paths, step)
+    return runner(config, paths, step)
