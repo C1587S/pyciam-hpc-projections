@@ -226,6 +226,8 @@ def load(config, paths, step):
     if step.kind not in kinds:
         raise ConfigError(f"{step.name}: the stages do not produce it; give it under [existing]")
     for name, path in step.reads.items():
+        if path is None:
+            raise ConfigError(f"{step.name} reads inputs.{name}, which is not set")
         if not Path(path).exists():
             raise ConfigError(f"{step.name} reads {name}, which does not exist: {path}")
     return kinds[step.kind](config, paths, step)

@@ -1,4 +1,5 @@
 import dataclasses
+import shutil
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,20 @@ def test_every_configured_input_is_read():
     read = {p for step in paths.plan() for p in step.reads.values()}
     for name in paths.config.inputs:
         assert paths.input(name) in read, name
+
+
+def test_a_plan_is_made_without_an_input_the_project_does_not_set(tmp_path):
+    config_dir = shutil.copytree(cfg.CONFIG_DIR, tmp_path / "config")
+    text = (config_dir / "projects" / "inequality.toml").read_text()
+    lines = [line for line in text.splitlines() if not line.startswith("coastal_gadmids")]
+    text = "\n".join(lines).replace('project = "inequality"', 'project = "inland"')
+    (config_dir / "projects" / "inland.toml").write_text(text)
+    scenario = ["income-local.climate-local"]
+    config = cfg.resolve("rcc", "inland", scenarios=scenario, config_dir=config_dir)
+    paths = RunPaths(config, "r1")
+    assert "coastal_gadmids" not in config.inputs
+    assert paths.step(f"aggregate:{scenario[0]}").reads["coastal_gadmids"] is None
+    assert paths.step("sliiders:income-local").reads["sliiders_ir"] == paths.input("sliiders_ir")
 
 
 def test_a_regenerated_refa_gets_its_own_stores():

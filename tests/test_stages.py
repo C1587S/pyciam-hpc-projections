@@ -391,3 +391,11 @@ def test_existing_results_do_not_run(run, model):
     slr = Step(1, "slr", {}, {"slr": paths.stores / "slr.zarr"})
     with pytest.raises(ConfigError, match="the stages do not produce it"):
         stages.load(paths.config, paths, slr)
+
+
+def test_a_step_is_refused_while_an_input_it_reads_is_not_set(run):
+    paths = run()
+    step = paths.step("sliiders:income-local")
+    unset = Step(2, step.name, {"sliiders_ir": None}, step.writes)
+    with pytest.raises(ConfigError, match=r"reads inputs\.sliiders_ir, which is not set"):
+        stages.load(paths.config, paths, unset)

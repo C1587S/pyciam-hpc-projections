@@ -122,7 +122,7 @@ def main(argv=None):
     for step in steps:
         print(f"\nstage {step.stage} {STAGES[step.stage]}: {step.name}")
         for name, path in step.reads.items():
-            print(f"  reads  {name}: {path}")
+            print(f"  reads  {name}: {path or f'inputs.{name} is not set'}")
         for name, path in step.writes.items():
             print(f"  {'exists' if step.existing else 'writes'} {name}: {path}")
     return 0

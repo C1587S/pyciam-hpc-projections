@@ -232,6 +232,11 @@ class RunPaths:
                 name, Step(stage, name, MappingProxyType(reads), MappingProxyType(writes), existing)
             )
 
+        def given(name):
+            """An input's path, or None when the project does not set it: the step that
+            reads it is refused when it runs, so a plan can be made without it."""
+            return self.input(name) if name in self.config.inputs else None
+
         add(1, "slr", {}, {"slr": self.slr("local")})
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
@@ -278,7 +283,7 @@ class RunPaths:
             reads = {
                 "costs": self.costs_by_case(s),
                 "ir": self.ir_store(s),
-                "coastal_gadmids": self.input("coastal_gadmids"),
+                "coastal_gadmids": given("coastal_gadmids"),
             }
             writes = {"final": self.final(s)}
             writes |= {view: self.final(s, view) for view in FINAL_VIEWS}
