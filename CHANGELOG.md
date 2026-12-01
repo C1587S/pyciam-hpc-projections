@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- pyCIAM engine `regional-scc`: GitHub pyCIAM 1.5.0, at 057a3d4.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

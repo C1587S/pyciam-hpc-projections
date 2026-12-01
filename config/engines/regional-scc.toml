@@ -1,0 +1,7 @@
+# The pin is the dependency group of the same name in pyproject.toml.
+name = "regional-scc"
+
+# What the stages take from pyCIAM; container/check_image.py resolves each.
+requires = [
+    "pyCIAM.io.get_nearest_slrs",
+]

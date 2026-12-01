@@ -117,8 +117,8 @@ def test_unknown_layer_names_list_the_known_ones():
 
 
 def test_engine_must_exist():
-    with pytest.raises(ConfigError, match="engine 'regional-scc' has no file"):
-        cfg.resolve("rcc", "inequality", overrides=["engine=regional-scc"])
+    with pytest.raises(ConfigError, match="engine 'other' has no file"):
+        cfg.resolve("rcc", "inequality", overrides=["engine=other"])
 
 
 def test_scenarios_by_name_or_id_once_each():

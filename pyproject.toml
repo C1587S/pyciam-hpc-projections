@@ -33,6 +33,8 @@ pyciam-hpc = "pyciam_hpc.cli:main"
 [dependency-groups]
 dev = ["pytest", "ruff"]
 inequality = ["python-ciam"]
+# pyCIAM 1.5.0 imports requests without declaring it
+regional-scc = ["python-ciam", "requests==2.34.2"]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14"]
@@ -41,11 +43,29 @@ build-backend = "uv_build"
 [tool.uv]
 required-version = ">=0.13.9"
 default-groups = ["dev", "inequality"]
+# one pyCIAM per environment
+conflicts = [[{ group = "inequality" }, { group = "regional-scc" }]]
+# pyCIAM 1.5.0 declares parameterize_jobs and xarray's accel and parallel extras, and
+# imports none of what they bring. With numbagg or opt_einsum installed, xarray would
+# add and contract in another order.
+exclude-dependencies = [
+    "bokeh",
+    "llvmlite",
+    "lz4",
+    "numba",
+    "numbagg",
+    "opt-einsum",
+    "parameterize-jobs",
+    "pillow",
+    "xyzservices",
+]
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 constraint-dependencies = [
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
     "click==8.5.0",
     "cloudpickle==3.1.2",
     "donfig==0.8.1.post1",
@@ -54,6 +74,7 @@ constraint-dependencies = [
     "fsspec==2026.7.0",
     "gitdb==4.0.12",
     "google-crc32c==1.8.0",
+    "idna==3.20",
     "jinja2==3.1.6",
     "joblib==1.6.0",
     "locket==1.0.0",
@@ -75,6 +96,7 @@ constraint-dependencies = [
     "threadpoolctl==3.6.0",
     "tornado==6.5.8",
     "typing-extensions==4.16.0",
+    "urllib3==2.8.0",
     "zict==3.0.0",
 ]
 # pyCIAM builds from source with setuptools_scm
@@ -87,6 +109,7 @@ build-constraint-dependencies = [
 [tool.uv.sources]
 python-ciam = [
     { git = "ssh://git@gitlab.com/ClimateImpactLab/coastal/projects/pyciam.git", rev = "93e74359992ad661a0ec2cea23b72292e7a5c0bc", group = "inequality" },
+    { git = "https://github.com/ClimateImpactLab/pyCIAM", rev = "057a3d4b986ab3643848f5eb969362c66c2074c5", group = "regional-scc" },
 ]
 
 # Its declared dependencies are never imported; the module pyCIAM uses needs

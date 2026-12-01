@@ -30,8 +30,15 @@ It fails if an installed package differs from `uv.lock`, if pyCIAM is not at the
 | engine | pyCIAM |
 |---|---|
 | inequality | GitLab coastal/projects/pyciam, branch inequality, 93e7435 |
+| regional-scc | GitHub ClimateImpactLab/pyCIAM, v1.5.0, 057a3d4 |
 
 An engine is a dependency group in `pyproject.toml` with its pin in `tool.uv.sources`, plus `config/engines/<name>.toml`, the pyCIAM entries the stages use.
+
+An environment holds one engine. `just sync` installs inequality; for the other:
+
+```bash
+uv sync --no-default-groups --group dev --group regional-scc
+```
 
 ## Base image
 

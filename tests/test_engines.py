@@ -18,7 +18,10 @@ def test_engine_is_a_pinned_group(path):
     engine = tomllib.loads(path.read_text())
     assert engine["name"] == path.stem
     assert engine["requires"]
-    assert PYPROJECT["dependency-groups"][path.stem] == ["python-ciam"]
+    pyciam, *others = PYPROJECT["dependency-groups"][path.stem]
+    assert pyciam == "python-ciam"
+    # what an engine imports without declaring it, pinned like everything else
+    assert all(re.fullmatch(r"[\w.-]+==[\w.]+", other) for other in others)
     sources = [
         s for s in PYPROJECT["tool"]["uv"]["sources"]["python-ciam"] if s.get("group") == path.stem
     ]
