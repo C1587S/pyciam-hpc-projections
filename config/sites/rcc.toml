@@ -53,14 +53,16 @@ inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif
 # task_seconds is the time of one task, a store step being one: a job asks for twice
 # its tasks' time plus ten minutes. shards is the size of a step's array; an element runs
 # cpus tasks at once, each in a process with a core and mem of its own. stores is the
-# job that writes a task step's empty stores. calc's task_seconds is with the 64 cores of
-# a cil node busy; a task alone takes half.
+# job that writes a task step's empty stores. The times of refa, calc and optimize are
+# with the cores of both cil nodes busy; a calc task alone takes half. aggregate's time
+# and memory are of a whole store. A task of part of one lays out every seg_ir of the
+# IR store all the same: with 635 of them it took 55 s and 9G.
 [slurm.jobs]
 gate = { task_seconds = 300, mem = "4G" }
 stores = { task_seconds = 60, mem = "4G" }
 sliiders = { task_seconds = 10, mem = "2G" }
 sliiders-seg = { task_seconds = 20, mem = "4G" }
-refa = { task_seconds = 120, mem = "3G", shards = 16, cpus = 16 }
-calc = { task_seconds = 84, mem = "3G", shards = 64, cpus = 16 }
-optimize = { task_seconds = 15, mem = "3G", shards = 16, cpus = 16 }
-aggregate = { task_seconds = 900, mem = "32G", shards = 10 }
+refa = { task_seconds = 30, mem = "2G", shards = 16, cpus = 16 }
+calc = { task_seconds = 90, mem = "3G", shards = 64, cpus = 16 }
+optimize = { task_seconds = 5, mem = "2G", shards = 16, cpus = 16 }
+aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
