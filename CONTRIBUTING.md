@@ -13,4 +13,6 @@ checks the lock, formats, lints and tests. It fails on any uv warning, because u
 
 ## Releases
 
-Change `version` in `pyproject.toml` and `__version__` in `src/pyciam_hpc/__init__.py` together, move the Unreleased entries under the new version, and tag the commit `vX.Y.Z`.
+Change `version` in `pyproject.toml` and `__version__` in `src/pyciam_hpc/__init__.py` together, run `just lock`, which writes the version into `uv.lock`, move the Unreleased entries under the new version, and tag the commit `vX.Y.Z`.
+
+A version without `dev` runs only from a clean clone, so the commit after a tag sets the next `.dev0` version.

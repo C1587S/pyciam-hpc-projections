@@ -105,6 +105,7 @@ def test_releases_run_from_a_clean_clone(monkeypatch):
         return lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=output)
 
     monkeypatch.setattr(subprocess, "run", git(" M README.md\n"))
+    monkeypatch.setattr(manifest, "__version__", "0.1.0.dev0")
     assert manifest.code()["dirty"] is True
     monkeypatch.setattr(manifest, "__version__", "0.1.0")
     with pytest.raises(ConfigError, match="runs from a clean clone"):
