@@ -14,6 +14,8 @@ GRIDS = [
     ({"seg_ir": 11, "sample": 10}, {"seg_ir": 2, "sample": 5}, {"seg_ir": 4, "sample": 10}),
     ({"seg_ir": 7, "sample": 1000}, {"seg_ir": 2, "sample": 100}, {"seg_ir": 2, "sample": 200}),
     ({"seg": 31}, {"seg": 15}, {"seg": 15}),
+    # tasks of unequal lengths along seg_ir, by where each starts
+    ({"seg_ir": 9, "sample": 6}, {"seg_ir": 1, "sample": 3}, {"seg_ir": [0, 1, 4, 5], "sample": 3}),
 ]
 
 
@@ -67,7 +69,44 @@ def test_the_last_task_is_partial():
     assert t.region == {"seg_ir": slice(10, 11), "sample": slice(5, 10)}
 
 
+def test_tasks_of_unequal_lengths_start_where_they_are_told():
+    g = grid(4)
+    assert g.shape == (4, 2) and g.columns == 4
+    spans = [g.task((i, 0)).region["seg_ir"] for i in range(4)]
+    assert spans == [slice(0, 1), slice(1, 4), slice(4, 5), slice(5, 9)]
+    assert g.chunks_of(g.task((1, 1))) == [(1, 1), (2, 1), (3, 1)]
+    # a shard takes whole tasks, however long
+    assert [t.index for t in g.shard(1, 2)] == [(1, 0), (1, 1), (3, 0), (3, 1)]
+
+
+def test_unfinished_tasks_of_unequal_lengths(tmp_path):
+    ds = zarrio.template(
+        {"seg_ir": [f"s{i}" for i in range(9)], "sample": range(6)},
+        {"seg_ir": 1, "sample": 3},
+        {"costs": (("seg_ir", "sample"), "float32")},
+    )
+    zarrio.write_template(ds, tmp_path / "costs.zarr")
+    g = grid(4)
+    for index in [(0, 0), (1, 1), (3, 0)]:
+        region = g.task(index).region
+        segs = [f"s{i}" for i in range(region["seg_ir"].start, region["seg_ir"].stop)]
+        samples = list(range(region["sample"].start, region["sample"].stop))
+        block = xr.Dataset(
+            {"costs": (("seg_ir", "sample"), np.ones((len(segs), len(samples)), "float32"))},
+            coords={"seg_ir": segs, "sample": samples},
+        )
+        zarrio.write_region(block, tmp_path / "costs.zarr")
+    unfinished = g.unfinished(probe(tmp_path / "costs.zarr", "costs"))
+    assert [t.index for t in unfinished] == [(0, 1), (1, 0), (2, 0), (2, 1), (3, 1)]
+
+
 def test_bad_grids():
+    with pytest.raises(ValueError, match="task starts must rise from 0 within 9"):
+        TaskGrid({"seg_ir": 9}, {"seg_ir": 1}, {"seg_ir": [0, 4, 4]}, "seg_ir")
+    with pytest.raises(ValueError, match="task starts must rise from 0 within 9"):
+        TaskGrid({"seg_ir": 9}, {"seg_ir": 1}, {"seg_ir": [0, 9]}, "seg_ir")
+    with pytest.raises(ValueError, match="a task does not start on a chunk of 2"):
+        TaskGrid({"seg_ir": 9}, {"seg_ir": 2}, {"seg_ir": [0, 3]}, "seg_ir")
     with pytest.raises(ValueError, match="do not cover whole chunks of 100"):
         TaskGrid({"sample": 1000}, {"sample": 100}, {"sample": 250}, "sample")
     with pytest.raises(ValueError, match="not a task dimension"):

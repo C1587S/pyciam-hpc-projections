@@ -1,8 +1,9 @@
 """Tasks that tile an array in whole chunks, and the shards that own them."""
 
+import bisect
 import math
 from dataclasses import dataclass
-from itertools import product
+from itertools import pairwise, product
 from types import MappingProxyType
 
 
@@ -19,26 +20,40 @@ class TaskGrid:
 
     A task spans task_sizes[dim] elements of each task dimension, a multiple of the chunk
     length, so no two tasks share a chunk and a chunk that exists was written by its task.
-    Shard k of n owns the task columns along `column` whose index is k modulo n, with all
-    their tasks, so no two shards ever write the same chunk.
+    For tasks of unequal lengths, task_sizes[dim] is the list of the positions where they
+    start. Shard k of n owns the task columns along `column` whose index is k modulo n,
+    with all their tasks, so no two shards ever write the same chunk.
     """
 
     def __init__(self, sizes, chunks, task_sizes, column):
         self.dims = tuple(task_sizes)
         if column not in self.dims:
             raise ValueError(f"column {column!r} is not a task dimension ({', '.join(self.dims)})")
+        self._starts = {}
         for dim in self.dims:
             if dim not in sizes or dim not in chunks:
                 raise ValueError(f"{dim}: no size or chunk length")
             size, chunk, task = sizes[dim], chunks[dim], task_sizes[dim]
-            if min(size, chunk, task) < 1:
+            if min(size, chunk) < 1:
                 raise ValueError(f"{dim}: size, chunk and task length must be positive")
-            if task % chunk:
-                raise ValueError(f"{dim}: tasks of {task} do not cover whole chunks of {chunk}")
+            if isinstance(task, int):
+                if task < 1:
+                    raise ValueError(f"{dim}: size, chunk and task length must be positive")
+                if task % chunk:
+                    raise ValueError(f"{dim}: tasks of {task} do not cover whole chunks of {chunk}")
+                starts = list(range(0, size, task))
+            else:
+                starts = [int(start) for start in task]
+                ordered = all(a < b for a, b in pairwise(starts))
+                if not starts or starts[0] != 0 or not ordered or starts[-1] >= size:
+                    raise ValueError(f"{dim}: task starts must rise from 0 within {size}")
+                if any(start % chunk for start in starts):
+                    raise ValueError(f"{dim}: a task does not start on a chunk of {chunk}")
+            self._starts[dim] = [*starts, size]
         self.sizes = {d: sizes[d] for d in self.dims}
         self.chunks = {d: chunks[d] for d in self.dims}
         self.task_sizes = dict(task_sizes)
-        self.shape = tuple(math.ceil(self.sizes[d] / self.task_sizes[d]) for d in self.dims)
+        self.shape = tuple(len(self._starts[d]) - 1 for d in self.dims)
         self._axis = self.dims.index(column)
 
     @classmethod
@@ -64,8 +79,8 @@ class TaskGrid:
             raise IndexError(f"task {index} is outside the grid {self.shape}")
         region = {}
         for dim, i in zip(self.dims, index, strict=True):
-            step = self.task_sizes[dim]
-            region[dim] = slice(i * step, min((i + 1) * step, self.sizes[dim]))
+            starts = self._starts[dim]
+            region[dim] = slice(starts[i], starts[i + 1])
         return Task(index, MappingProxyType(region))
 
     def tasks(self):
@@ -111,7 +126,7 @@ class TaskGrid:
             for chunk in p.missing:
                 hit.add(
                     tuple(
-                        chunk[axis] * self.chunks[dim] // self.task_sizes[dim]
+                        bisect.bisect_right(self._starts[dim], chunk[axis] * self.chunks[dim]) - 1
                         for dim, axis in zip(self.dims, axes, strict=True)
                     )
                 )
