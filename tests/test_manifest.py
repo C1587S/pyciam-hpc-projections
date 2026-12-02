@@ -8,7 +8,7 @@ import pytest
 import xarray as xr
 from conftest import OVERRIDES
 
-from pyciam_hpc import cli, deflator, manifest
+from pyciam_hpc import cli, deflator, manifest, stages
 from pyciam_hpc.config import ConfigError
 
 
@@ -137,3 +137,20 @@ def test_an_input_of_one_file_is_fingerprinted_whole(tmp_path):
     found = manifest.fingerprint(names)
     assert found["files"] == 1 and found["bytes"] == 7
     assert found["sha256"] == hashlib.sha256(b"regions").hexdigest()
+
+
+def test_an_input_that_comes_later_is_recorded_as_absent(regional):
+    paths = regional()
+    # the store of samples is there from the first step on; the one without land motion
+    # comes for the second
+    xr.Dataset({"x": ("a", [1.0])}).to_zarr(paths.input("slr_samples"), zarr_format=2)
+    for name in ("population", "region_names"):
+        paths.input(name).parent.mkdir(parents=True, exist_ok=True)
+        paths.input(name).write_bytes(b"x")
+    xr.Dataset({"x": ("a", [1.0])}).to_zarr(paths.binmap, zarr_format=2)
+    found = manifest.ensure(paths.config, paths)
+    assert found["inputs"]["slr_no_vlm"] == {"path": str(paths.input("slr_no_vlm")), "absent": True}
+    assert found["inputs"]["slr_samples"]["files"] > 1
+    xr.Dataset({"x": ("a", [1.0])}).to_zarr(paths.slr("local"), zarr_format=2)
+    with pytest.raises(ConfigError, match="slr-ncc reads no_vlm, which does not exist"):
+        stages.load(paths.config, paths, paths.step("slr-ncc"))

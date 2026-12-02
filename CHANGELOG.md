@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stage 7: per-capita damages by GMSL bin, and `combine`, the scenarios of a run along `adapt_type`.
 - `slr-ncc`: the sea level without climate change, added to the SLR store stage 1 builds.
 - Subset `smoke-scc`: two segments that cover an impact region, with the trajectories of two years.
+- The manifest records an input that is not there yet as absent, so a run can start before a later step's input arrives.
 
 ## [0.1.0] - 2026-12-01
 

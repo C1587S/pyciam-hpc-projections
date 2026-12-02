@@ -145,8 +145,12 @@ def describe(config, paths):
             "factor": deflator.factor(dollars.store_year, dollars.output_year),
             "deflator": header,
         },
+        # An input may come after the run has started, for the step that reads it,
+        # which is refused until then.
         "inputs": {
             name: fingerprint(paths.input(name))
+            if paths.input(name).exists()
+            else {"path": str(paths.input(name)), "absent": True}
             for name in config.inputs
             if paths.input(name) in read
         },

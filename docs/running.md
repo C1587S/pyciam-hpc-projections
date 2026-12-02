@@ -59,7 +59,7 @@ Stage 1 refuses nulls in the samples it keeps, stage 4 a task whose refA is not 
 
 ## Manifest
 
-The first `run` or `jobs` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. A run folder keeps one config: `run` refuses a config with another hash.
+The first `run` or `jobs` writes `manifest.json` in the run folder: the resolved config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. An input that is not there yet is recorded as absent, and the step that reads it is refused until it is. A run folder keeps one config: `run` refuses a config with another hash.
 
 Each `run` also leaves a file under `records/<step>/` with its command, times, outcome, SLURM ids, the code and pyCIAM commits, the image's build record, and the CPU with the instruction sets NumPy uses on it. For a shard it lists the tasks finished and failed, with the median and longest task in seconds (`task_seconds`) and the peak memory of the process that used most (`peak_rss_mb`). NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, which shows in the last digits of NPV.
 
