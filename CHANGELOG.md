@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Subset `smoke-scc`: two segments that cover an impact region, with the trajectories of two years.
 - The manifest records an input that is not there yet as absent, so a run can start before a later step's input arrives.
 - `gmsl`: the global mean sea level of each bin, beside the per-capita results.
+- `jobs` leaves out a step that only existing results read.
 
 ## [0.1.0] - 2026-12-01
 

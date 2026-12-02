@@ -48,15 +48,43 @@ class Work:
         return self.step.name.replace(":", "_")
 
 
+def wanted(plan):
+    """The names of the steps a run has to make: those of its last stage and, back from
+    them, the steps that write what each reads. An existing result reads nothing, so no
+    step is made for it alone."""
+    wanted, writers = set(), collections.defaultdict(list)
+    for step in plan:
+        for path in step.writes.values():
+            writers[path].append(step)
+    last = max(step.stage for step in plan)
+    queue = [step for step in plan if step.stage == last and not step.existing]
+    order = {step.name: i for i, step in enumerate(plan)}
+    while queue:
+        step = queue.pop()
+        if step.name in wanted:
+            continue
+        wanted.add(step.name)
+        for path in step.reads.values():
+            # stage 5 reads the store it writes, which stage 4 wrote before
+            queue += [
+                other
+                for other in writers.get(path, ())
+                if not other.existing and order[other.name] < order[step.name]
+            ]
+    return wanted
+
+
 def survey(config, paths):
     """The unfinished steps that can run now, and the names of those waiting for them."""
     jobs = _settings(config).jobs
+    plan = paths.plan()
+    made = wanted(plan)
     writer, finished, ready, waiting = {}, set(), [], []
-    for step in paths.plan():
+    for step in plan:
         needs = {writer[path] for path in step.reads.values() if path in writer}
         # after its needs: stage 5 reads the store it writes, which stage 4 wrote before
         writer.update(dict.fromkeys(step.writes.values(), step.name))
-        if step.existing:
+        if step.existing or step.name not in made:
             finished.add(step.name)
         elif not needs <= finished:
             waiting.append(step.name)
@@ -105,6 +133,8 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     if not ready and not waiting:
         log("every step is finished")
         return None
+    plan = paths.plan()
+    spared = [s.name for s in plan if not s.existing and s.name not in wanted(plan)]
     spent = [w for w in ready if sum(_submitted(d, w, slurm) for d in waves) >= slurm.rounds]
     if spent:
         lines = [f"{w.step.name}: {w.left} of {w.total} tasks unfinished" for w in spent]
@@ -151,6 +181,8 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     (wave / "submit.sh").write_text("\n".join(submit) + "\n")
     if waiting:
         lines.append(f"waiting: {', '.join(waiting)}")
+    if spared:
+        lines.append(f"not made, only existing results read them: {', '.join(spared)}")
     for line in [*lines, f"submit with:\n  bash {wave / 'submit.sh'}"]:
         log(line)
     return wave / "submit.sh"

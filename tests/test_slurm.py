@@ -86,6 +86,35 @@ def test_a_wave_holds_the_steps_whose_inputs_are_finished(run, model):
     assert all((w.left, w.total, w.elements) == (1, 1, ()) for w in ready)
 
 
+def test_a_step_only_existing_results_read_is_not_made(run, model, capsys, tmp_path):
+    # with refA given, the segment store it is computed from is for nothing
+    refa = tmp_path / "refa.zarr"
+    refa.mkdir()
+    paths = run(existing=[f"refa:income-local={refa}"])
+    names = [step.name for step in paths.plan()]
+    assert "sliiders-seg:income-local" in names
+    made = slurm.wanted(paths.plan())
+    assert "sliiders-seg:income-local" not in made and "sliiders:income-local" in made
+    # a later stage reads the store its own step writes into, which the earlier one made
+    assert {f"{kind}:income-local.climate-local" for kind in ("calc", "optimize")} <= made
+    ready, waiting = slurm.survey(paths.config, paths)
+    assert [w.step.name for w in ready] == ["sliiders:income-local"]
+    assert "sliiders-seg:income-local" not in waiting and len(waiting) == 3
+    assert slurm.write_wave(paths.config, paths, []) is not None
+    assert (
+        "not made, only existing results read them: sliiders-seg:income-local\n"
+        in capsys.readouterr().out
+    )
+    # with the costs of stage 5 given, stage 6 needs only the store it reads beside them
+    costs = tmp_path / "costs.zarr"
+    costs.mkdir()
+    later = run(existing=[f"optimize:income-local.climate-local={costs}"])
+    assert slurm.wanted(later.plan()) == {
+        "sliiders:income-local",
+        "aggregate:income-local.climate-local",
+    }
+
+
 def test_a_chain_runs_every_step(run, model, capsys):
     paths = run()
     assert jobs() == 0
