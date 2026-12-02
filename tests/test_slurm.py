@@ -516,6 +516,21 @@ def test_slurm_settings_are_checked(override, message):
         cfg.resolve("rcc", "inequality", overrides=[override])
 
 
+def test_a_project_takes_its_own_job_sizes():
+    regional = cfg.resolve("rcc", "regional-scc")
+    sizes = slurm._settings(regional).jobs
+    assert (sizes["adapt"].shards, sizes["adapt"].cpus) == (256, 1)
+    assert sizes["aggregate"].mem == "4G" and {"percapita", "combine", "gmsl"} <= set(sizes)
+    # the steps both projects run the same way keep one size
+    assert sizes["sliiders"] == regional.site.slurm.jobs["sliiders"]
+    other = slurm._settings(cfg.resolve("rcc", "inequality")).jobs
+    assert other["aggregate"].mem == "32G" and "adapt" not in other
+    assert regional.site.slurm.images["regional-scc"].endswith("-regional-scc.sif")
+    wrong = "site.slurm.projects.regional-scc.adapt.shards=0"
+    with pytest.raises(ConfigError, match=r"projects\.regional-scc\.adapt: task_seconds, shards"):
+        cfg.resolve("rcc", "regional-scc", overrides=[wrong])
+
+
 def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
     site = cfg.resolve("rcc", "inequality").site.slurm
     assert site.account == "cil"

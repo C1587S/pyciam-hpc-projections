@@ -11,12 +11,14 @@ first takes the single jobs and the elements of the wave's arrays are shared amo
 """
 
 import collections
+import dataclasses
 import datetime
 import math
 import shlex
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 
 from pyciam_hpc import manifest, stages
 from pyciam_hpc.config import ConfigError
@@ -213,9 +215,12 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
 
 
 def _settings(config):
-    if config.site.slurm is None:
+    """The site's SLURM settings, its jobs as the config's project takes them."""
+    slurm = config.site.slurm
+    if slurm is None:
         raise ConfigError(f"sites/{config.site.name}.toml has no [slurm]")
-    return config.site.slurm
+    jobs = {**slurm.jobs, **slurm.projects.get(config.project, {})}
+    return dataclasses.replace(slurm, jobs=MappingProxyType(jobs))
 
 
 def _submitted(wave, work, slurm):

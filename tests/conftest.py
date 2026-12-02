@@ -135,6 +135,7 @@ amd = {{ qos = "amd-qos", nodes = 2, node_cores = 2, node_mem = "64G", hours = 3
 
 [slurm.images]
 inequality = "{{project}}/containers/test.sif"
+regional-scc = "{{project}}/containers/test.sif"
 
 [slurm.jobs]
 gate = {{ task_seconds = 300, mem = "4G" }}
@@ -145,6 +146,13 @@ refa = {{ task_seconds = 120, mem = "4G", shards = 2 }}
 calc = {{ task_seconds = 54, mem = "4G", shards = 3, cpus = 1 }}
 optimize = {{ task_seconds = 15, mem = "4G", shards = 500 }}
 aggregate = {{ task_seconds = 900, mem = "32G", cpus = 2 }}
+
+[slurm.projects.regional-scc]
+adapt = {{ task_seconds = 7, mem = "4G", shards = 3 }}
+aggregate = {{ task_seconds = 60, mem = "4G" }}
+percapita = {{ task_seconds = 120, mem = "4G" }}
+combine = {{ task_seconds = 300, mem = "4G" }}
+gmsl = {{ task_seconds = 30, mem = "2G" }}
 """
     )
     (config_dir / "subsets" / "pair.toml").write_text(

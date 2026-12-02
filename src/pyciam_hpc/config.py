@@ -76,7 +76,8 @@ class Partition:
 @dataclass(frozen=True)
 class Slurm:
     """How a site runs steps as SLURM jobs. The first partition is the default; command
-    runs the package and may name the roots, {repo} and {image}."""
+    runs the package and may name the roots, {repo} and {image}. projects holds, by
+    project, the steps that take there something else than jobs says."""
 
     account: str
     partitions: typing.Mapping[str, Partition]
@@ -85,6 +86,9 @@ class Slurm:
     command: str
     images: typing.Mapping[str, str]
     jobs: typing.Mapping[str, Job]
+    projects: typing.Mapping[str, typing.Mapping[str, Job]] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 @dataclass(frozen=True)
@@ -304,13 +308,14 @@ def _check_slurm(slurm):
             )
         if not MEMORY.fullmatch(part.node_mem):
             raise ConfigError(f"{where}.node_mem = {part.node_mem!r} is not like 250G")
-    for kind, job in slurm.jobs.items():
-        if min(job.task_seconds, job.shards, job.cpus) < 1:
-            raise ConfigError(
-                f"site.slurm.jobs.{kind}: task_seconds, shards and cpus must be positive"
-            )
-        if not MEMORY.fullmatch(job.mem):
-            raise ConfigError(f"site.slurm.jobs.{kind}.mem = {job.mem!r} is not like 4G or 500M")
+    tables = {"jobs": slurm.jobs, **{f"projects.{p}": t for p, t in slurm.projects.items()}}
+    for table, jobs in tables.items():
+        for kind, job in jobs.items():
+            where = f"site.slurm.{table}.{kind}"
+            if min(job.task_seconds, job.shards, job.cpus) < 1:
+                raise ConfigError(f"{where}: task_seconds, shards and cpus must be positive")
+            if not MEMORY.fullmatch(job.mem):
+                raise ConfigError(f"{where}.mem = {job.mem!r} is not like 4G or 500M")
 
 
 def _scenarios(texts, project, config_dir):

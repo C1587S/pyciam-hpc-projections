@@ -83,7 +83,7 @@ The site file's `[slurm]` sets the account, `rounds`, the command that runs the 
 
 `--partition` takes one or several of them, and the first is the default. With several, as in `cil,amd`, the first takes the single jobs and the elements of each array are shared: an element goes to the first partition that runs it at once with those already placed, so cil fills before amd.
 
-`[slurm.jobs]` gives each kind of step `task_seconds`, the time of one task, its `shards`, and `cpus` and `mem`: an element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. Where the tasks of a step differ in length, `task_seconds` is the time of a task of weight one and a job asks for that of its heaviest element: an `adapt` task weighs its regions by its trajectories, in thousands. The records give the numbers to set them from.
+`[slurm.jobs]` gives each kind of step `task_seconds`, the time of one task, its `shards`, and `cpus` and `mem`: an element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. Where the tasks of a step differ in length, `task_seconds` is the time of a task of weight one and a job asks for that of its heaviest element: an `adapt` task weighs its regions by its trajectories, in thousands. The records give the numbers to set them from. `[slurm.projects.<project>]` gives the steps of a project what they take there, in place of those.
 
 ## In the image
 

@@ -49,6 +49,7 @@ amd = { qos = "amd", nodes = 20, node_cores = 128, node_mem = "244G", hours = 36
 
 [slurm.images]
 inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"
+regional-scc = "{work}/containers/pyciam-hpc-0.2.0.dev0+g760690b-regional-scc.sif"
 
 # task_seconds is the time of one task, a store step being one: a job asks for twice
 # its tasks' time plus ten minutes. shards is the size of a step's array; an element runs
@@ -66,3 +67,18 @@ refa = { task_seconds = 30, mem = "2G", shards = 16, cpus = 16 }
 calc = { task_seconds = 90, mem = "3G", shards = 64, cpus = 16 }
 optimize = { task_seconds = 5, mem = "2G", shards = 16, cpus = 16 }
 aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
+
+# The steps regional-scc has of its own, or that take another time there. An adapt task
+# weighs its regions by its trajectories, in thousands: task_seconds is for one region
+# with a thousand trajectories, the cores of both cil nodes busy; alone it takes half.
+# Its memory covers a segment of ten regions with every trajectory and two scenarios
+# written from it; a region more takes 68M a scenario. The shards give a segment an
+# element of its own where they can, so that a long one does not wait behind others.
+# An aggregate task is eight regions and a percapita task a hundred, with every
+# trajectory.
+[slurm.projects.regional-scc]
+adapt = { task_seconds = 72, mem = "4G", shards = 256 }
+aggregate = { task_seconds = 60, mem = "4G", shards = 16 }
+percapita = { task_seconds = 120, mem = "4G", shards = 8 }
+combine = { task_seconds = 300, mem = "4G" }
+gmsl = { task_seconds = 30, mem = "2G" }

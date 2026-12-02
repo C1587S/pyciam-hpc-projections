@@ -5,10 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from conftest import IAMS, SEG_COUNTRY, SEG_IRS, SEGS, SSPS, write_v3
+from conftest import IAMS, OVERRIDES, SEG_COUNTRY, SEG_IRS, SEGS, SSPS, write_v3
 
+from pyciam_hpc import cli, slurm, stages, trajectories
 from pyciam_hpc import config as cfg
-from pyciam_hpc import stages, trajectories
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
 
@@ -776,3 +776,45 @@ def test_the_model_waits_for_a_whole_sea_level_store(staged, engine, capsys):
     with pytest.raises(stages.StepError):
         stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
     assert "has no lsl_ncc_msl05" in capsys.readouterr().err
+
+
+def test_a_chain_runs_every_step_of_a_project_with_trajectories(peopled, engine, capsys):
+    from test_slurm import first_wave, run_wave
+
+    scenarios = ["optimal", "fixedadapt"]
+    overrides = ["trajectories.chunk=4", "output.years=[2020, 2021]"]
+    paths = peopled(scenarios, overrides=overrides)
+    argv = ["jobs", "--site", "test", "--project", "regional-scc", "--scenarios", *scenarios]
+    for override in [*OVERRIDES, *overrides]:
+        argv += ["--set", override]
+    # the sea level and the segment store are the stand-ins of the fixture
+    assert cli.main([*argv, "--run-id", "r1", "--existing", f"slr={paths.slr('local')}"]) == 0
+    out = capsys.readouterr().out
+    # four segments by three chunks of trajectories; a shard is a segment or two
+    submit = first_wave(paths)
+    waves = []
+    while submit:
+        waves.append({p.name.removesuffix(".sbatch") for p in submit.parent.glob("*.sbatch")})
+        code, submit = run_wave(submit)
+        assert code == 0
+    local, own = "income-local.climate-local", "income-own_2000_2014.climate-local.method-rescale"
+    assert waves == [
+        {"gate", "sliiders_income-local"},
+        {"gate", "refa_income-local", "refa_income-local.stores"},
+        {"gate", f"adapt_{local}", f"adapt_{local}.stores"},
+        {"gate", *(f"aggregate_{s}{end}" for s in (local, own) for end in ("", ".stores"))},
+        {"gate", *(f"percapita_{s}{end}" for s in (local, own) for end in ("", ".stores"))},
+        {"gate", "combine"},
+        {"gate", "gmsl"},
+    ], out
+    assert capsys.readouterr().out.endswith("every step is finished\n")
+    both = xr.open_zarr(paths.combined, chunks=None)
+    assert list(both.adapt_type.values) == ["fixedadapt", "optimal"]
+    assert xr.open_zarr(paths.gmsl, chunks=None).gmsl.shape == (2, 2, 2)
+    # an adapt element asks for the time of its segments: the longest holds the segment
+    # of two regions, 2 * 4 / 1000 a task, three tasks
+    wave = first_wave(paths).parent.parent / "wave-03"
+    text = (wave / f"adapt_{local}.sbatch").read_text()
+    assert f"#SBATCH --time={slurm.limit(600 + 2 * 1 * 7)}\n" in text
+    # three shards, two at once on the node's two cores
+    assert "#SBATCH --array=0-2%2\n" in text
