@@ -21,13 +21,31 @@ def exposed(ds):
     return ds[name]
 
 
-def global_rho(ds, weights):
+def national_population(path, countries):
+    """Population by country in 2010, SSP2 of IIASA: impact regions summed by the country
+    their names start with."""
+    pop = xr.open_zarr(str(path), chunks=None)["pop"]
+    pop = pop.sel(ssp="SSP2", model="IIASA GDP", year=2010, drop=True).load()
+    country = pop.region.astype(str).str.split("part", sep=".").isel(part=0)
+    by_country = pop.groupby(country).sum().rename(region="country")
+    # Sint Maarten, under the code some versions of GADM give it
+    by_country["country"] = by_country.country.str.replace("SMX", "SXM")
+    missing = sorted(set(countries) - set(by_country.country.values))
+    if missing:
+        raise ConfigError(f"{path} has no population for {', '.join(missing[:5])}")
+    return by_country.sel(country=countries)
+
+
+def global_rho(ds, weights, population=None):
     """rho averaged over 2000-2014, then across countries with population weights."""
+    rho = ds.rho.sel(year=RHO_YEARS).mean("year")
+    if weights == "national_pop_ssp2_iiasa_2010":
+        return rho.weighted(national_population(population, ds.country.values)).mean("country")
     if weights != "coastal_pop_2014":
         raise ConfigError(f"weights={weights}: the stages do not support it")
     # observed population below 20 m, by country; countries without a segment get no weight
     pop = exposed(ds).sum("elev").groupby(ds.seg_country).sum().load()
-    rho = ds.rho.sel(year=RHO_YEARS).mean("year").load()
+    rho = rho.load()
     countries = sorted(set(rho.country.values) & set(pop.seg_country.values))
     pop = pop.sel(seg_country=countries).rename({"seg_country": "country"})
     return rho.sel(country=countries).weighted(pop).mean("country")
@@ -46,7 +64,8 @@ class IRStore(StoreStep):
         if self.config.vsl.source == "store" and "vsl" not in ds.data_vars:
             raise ConfigError(f"vsl.source = 'store', but {source} has no vsl")
         if income == "global":
-            ds["rho"] = global_rho(ds, weights).expand_dims(country=ds.country, year=ds.year)
+            rho = global_rho(ds, weights, self.step.reads.get("national_population"))
+            ds["rho"] = rho.expand_dims(country=ds.country, year=ds.year)
         elif income != "local":
             raise ConfigError(f"income={income}: the stages do not support it")
         return ds

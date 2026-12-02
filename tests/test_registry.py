@@ -109,10 +109,7 @@ def test_what_is_supported():
         "income=own_2000_2014",
         "method=rescale",
     ]
-    assert NAMES["regional-scc"]["globaladapt"].unsupported() == [
-        "weights=national_pop_ssp2_iiasa_2010",
-        "refa=own",
-    ]
+    assert NAMES["regional-scc"]["globaladapt"].unsupported() == ["refa=own"]
 
 
 def test_names_file_is_strict(tmp_path):

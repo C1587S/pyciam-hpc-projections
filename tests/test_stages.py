@@ -85,6 +85,49 @@ def test_the_regional_engine_collapses_the_store_it_is_given(regional):
     assert "vsl" in seg.data_vars
 
 
+def test_national_weights_are_the_2010_population_of_each_country(regional, tmp_path):
+    national = "income-global.climate-local.weights-national_pop_ssp2_iiasa_2010"
+    paths = regional([national])
+    regions = ["USA.1.2", "USA.3", "MEX.1", "CAN.2.1", "FRA.1", "SMX.1", "ZZZ.9"]
+    people = np.array([10.0, 30.0, 25.0, 5.0, 60.0, 7.0, 1000.0], dtype="float32")
+    values = np.zeros((2, len(regions), 2, 2), dtype="float32")
+    # other SSPs, models and years hold numbers that must not be read
+    values[:] = 1e6
+    values[0, :, 0, 0] = people
+    population = xr.Dataset(
+        {"pop": (("ssp", "region", "model", "year"), values)},
+        coords={
+            "ssp": ["SSP2", "SSP3"],
+            "region": np.array(regions, dtype=object),
+            "model": np.array(["IIASA GDP", "OECD Env-Growth"], dtype=object),
+            "year": [2010, 2015],
+        },
+    )
+    population.to_zarr(paths.input("national_population"), zarr_format=2)
+    (runner,) = [
+        stages.load(paths.config, paths, s)
+        for s in paths.plan()
+        if s.kind == "sliiders" and "national" in s.name
+    ]
+    assert runner.step.reads["national_population"] == paths.input("national_population")
+    runner.run()
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    ir = xr.open_zarr(runner.store, chunks=None)
+    weights = {"USA": 40.0, "MEX": 25.0, "CAN": 5.0, "FRA": 60.0}
+    mean = source.rho.sel(year=slice(2000, 2014)).mean("year")
+    expected = sum(mean.sel(country=c) * w for c, w in weights.items()) / sum(weights.values())
+    for country in source.country.values:
+        np.testing.assert_allclose(ir.rho.sel(country=country, year=2030), expected)
+    assert "pop_2014" in ir.data_vars
+
+    # a country of the store without population is refused, not left without weight
+    population.sel(region=[r for r in regions if not r.startswith("FRA")]).to_zarr(
+        paths.input("national_population"), zarr_format=2, mode="w"
+    )
+    with pytest.raises(ConfigError, match="has no population for FRA"):
+        runner.dataset()
+
+
 def test_global_income_store_has_one_rho(run):
     paths = run(["glocal"])
     for s in [s for s in paths.plan() if s.kind == "sliiders"]:

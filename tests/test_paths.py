@@ -161,6 +161,15 @@ def test_a_plan_is_made_without_an_input_the_project_does_not_set(tmp_path):
     assert paths.step("sliiders:income-local").reads["sliiders_ir"] == paths.input("sliiders_ir")
 
 
+def test_every_input_of_the_regional_project_is_read():
+    national = "income-global.climate-local.weights-national_pop_ssp2_iiasa_2010"
+    config = cfg.resolve("rcc", "regional-scc", scenarios=["optimal", national])
+    paths = RunPaths(config, "r1")
+    read = {p for step in paths.plan() for p in step.reads.values()}
+    for name in config.inputs:
+        assert paths.input(name) in read, name
+
+
 def test_a_regenerated_refa_gets_its_own_stores():
     # the stages do not support globaladapt, but its paths resolve
     globaladapt = registry.load_names(cfg.CONFIG_DIR / "scenarios.toml")["regional-scc"][

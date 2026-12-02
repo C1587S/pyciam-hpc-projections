@@ -248,12 +248,10 @@ class RunPaths:
         # the income stores the scenarios read, plus the ones their refA collapses
         # from (local income when shared)
         for key in sorted({s.income_key for s in scenarios} | {s.refa_key for s in scenarios}):
-            add(
-                2,
-                f"sliiders:{key}",
-                {"sliiders_ir": self.input("sliiders_ir")},
-                {"ir": self._ir_store(key)},
-            )
+            reads = {"sliiders_ir": self.input("sliiders_ir")}
+            if key.endswith("weights-national_pop_ssp2_iiasa_2010"):
+                reads["national_population"] = given("national_population")
+            add(2, f"sliiders:{key}", reads, {"ir": self._ir_store(key)})
         for key in sorted({s.refa_key for s in scenarios}):
             add(
                 2, f"sliiders-seg:{key}", {"ir": self._ir_store(key)}, {"seg": self._seg_store(key)}

@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - pyCIAM engine `regional-scc`: GitHub pyCIAM 1.5.0, at 057a3d4.
 - Project `regional-scc`, with stage 1: local sea level at the site nearest to each segment, from the store of SSP samples.
 - Stage 2 with either engine, and `just test-engine` to run the tests with the other one.
+- Global rho weighted by national population: weights `national_pop_ssp2_iiasa_2010`.
 
 ## [0.1.0] - 2026-12-01
 

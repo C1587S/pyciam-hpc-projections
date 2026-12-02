@@ -135,7 +135,7 @@ def test_unsupported_scenarios_are_refused():
     with pytest.raises(ConfigError, match="not a scenario name for inequality"):
         cfg.resolve("rcc", "inequality", scenarios=["globaladapt"])
     globaladapt = "income-global.climate-local.weights-national_pop_ssp2_iiasa_2010.refa-own"
-    unsupported = "(weights=national_pop_ssp2_iiasa_2010, refa=own)"
+    unsupported = "(refa=own)"
     with pytest.raises(ConfigError, match=re.escape(f"do not support {globaladapt} {unsupported}")):
         cfg.resolve("rcc", "inequality", scenarios=[globaladapt])
 
