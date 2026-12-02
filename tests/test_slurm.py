@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from conftest import OVERRIDES
 
-from pyciam_hpc import cli, manifest, slurm
+from pyciam_hpc import cli, manifest, slurm, stages
 from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 
@@ -189,6 +189,28 @@ def test_scripts_ask_for_what_the_site_sets(run, model):
     assert (paths.logs / "c1").is_dir()
     for script in wave.iterdir():
         subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+def test_a_job_asks_for_the_time_of_its_heaviest_element(run, model, monkeypatch):
+    work = slurm.Work(None, 5, 5, (0, 1), 2, 3, load=7.5, heaviest=4.2)
+    # its tasks one after another; then several at once, but no less than the heaviest
+    assert (work.length(1), work.length(2), work.length(4)) == (8, 5, 5)
+    paths = run()
+    for kind in ("sliiders", "sliiders-seg"):
+        assert cli.main(["run", *layers(), f"{kind}:income-local"]) == 0
+    # refA has two tasks for each of its two shards; one of them is five tasks long
+    heavy = stages.load(paths.config, paths, paths.step("refa:income-local")).grid().tasks()[0]
+    monkeypatch.setattr(
+        stages.TaskStep, "weight", lambda self, task: 5 if task.index == heavy.index else 1
+    )
+    assert jobs("--chain", "c1") == 0
+    text = (paths.slurm / "c1" / "wave-01" / "refa_income-local.sbatch").read_text()
+    assert f"#SBATCH --time={slurm.limit(600 + 2 * 6 * 120)}\n" in text
+    both = 'site.slurm.jobs.refa={task_seconds=120, mem="4G", shards=2, cpus=2}'
+    assert jobs("--chain", "c2", "--set", both) == 0
+    text = (paths.slurm / "c2" / "wave-01" / "refa_income-local.sbatch").read_text()
+    assert "#SBATCH --cpus-per-task=2\n" in text
+    assert f"#SBATCH --time={slurm.limit(600 + 2 * 5 * 120)}\n" in text
 
 
 def layers(scenarios=("fulladapt",)):

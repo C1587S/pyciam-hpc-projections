@@ -87,6 +87,10 @@ class TaskStep:
             if any(probe.absent(array, {**select, **task.region}) for array, select in arrays)
         ]
 
+    def weight(self, task):
+        """How long a task takes, in tasks of the length the site's task_seconds gives."""
+        return 1
+
     def shard(self, k, n):
         """The unfinished tasks of shard k of n."""
         return self.unfinished(self.grid().shard(k, n))

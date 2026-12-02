@@ -313,6 +313,9 @@ def test_a_task_decides_a_whole_segment_and_keeps_two_cases(staged, engine):
     assert grid.shape == (4, 3) and len(runner.unfinished()) == 12
     second = grid.task((1, 0))
     assert second.region == {"seg_ir": slice(1, 3), "scen_mc": slice(0, 4)}
+    # what its time follows: its two regions by its four trajectories, in thousands
+    assert runner.weight(second) == 2 * 4 / 1000
+    assert runner.weight(grid.task((0, 2))) == 1 * 1 / 1000
     stages.run_tasks(runner, [second], log=lambda line: None)
     assert len(runner.unfinished()) == 11
     finish(runner)

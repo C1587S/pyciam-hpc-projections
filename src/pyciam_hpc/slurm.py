@@ -33,7 +33,9 @@ class Stopped(RuntimeError):
 @dataclass(frozen=True)
 class Work:
     """What is left of a step: its unfinished tasks, the elements of its array of n shards
-    that own them, and the most tasks one element has. A store step is one task."""
+    that own them, and the most tasks one element has. A store step is one task. Where
+    tasks differ in length, load is the most the tasks of one element weigh together and
+    heaviest the most one task does."""
 
     step: Step
     left: int
@@ -42,6 +44,13 @@ class Work:
     n: int = 1
     tasks: int = 1
     stores: bool = False
+    load: float = 1
+    heaviest: float = 1
+
+    def length(self, cpus):
+        """The time of an element whose tasks run `cpus` at once, in tasks of weight one:
+        no less than its heaviest task takes alone."""
+        return max(math.ceil(self.heaviest), math.ceil(self.load / cpus))
 
     @property
     def file(self):
@@ -110,8 +119,23 @@ def _work(runner, shards):
     if not left:
         return None
     n = min(shards, grid.columns)
-    owners = collections.Counter(grid.owner(task, n) for task in left)
-    return Work(step, len(left), len(grid), tuple(sorted(owners)), n, max(owners.values()), stores)
+    owners, load, heaviest = collections.Counter(), collections.Counter(), 0
+    for task in left:
+        owner, weight = grid.owner(task, n), runner.weight(task)
+        owners[owner] += 1
+        load[owner] += weight
+        heaviest = max(heaviest, weight)
+    return Work(
+        step,
+        len(left),
+        len(grid),
+        tuple(sorted(owners)),
+        n,
+        max(owners.values()),
+        stores,
+        max(load.values()),
+        heaviest,
+    )
 
 
 def write_wave(config, paths, layers, partition=None, chain=None, log=print):
@@ -159,7 +183,7 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
             after = "--dependency=afterok:$stores --kill-on-invalid-dep=yes "
         cpus = render.cpus(work)
         if work.elements:
-            parts = room.share(work.step.name, work.elements, job, cpus, work.tasks)
+            parts = room.share(work.step.name, work.elements, job, cpus, work.length(cpus))
         else:
             parts = [(room.single(work.step.name, job), ())]
         for part, elements in parts:
@@ -217,10 +241,10 @@ def megabytes(mem):
     return int(mem[:-1]) * (1024 if mem[-1] == "G" else 1)
 
 
-def seconds(job, tasks=1, cpus=1):
-    """The time a job asks for: `cpus` processes that run `tasks` tasks, one after
-    another each."""
-    return OVERHEAD + MARGIN * -(-tasks // cpus) * job.task_seconds
+def seconds(job, length=1):
+    """The time a job asks for, its processes each running `length` tasks of weight one,
+    one after another."""
+    return OVERHEAD + MARGIN * length * job.task_seconds
 
 
 def limit(seconds):
@@ -259,15 +283,15 @@ class _Room:
         per_node = megabytes(part.node_mem) // (cpus * megabytes(mem))
         return part.nodes * min(part.node_cores // cpus, per_node)
 
-    def _open(self, name, job, cpus, tasks):
+    def _open(self, name, job, cpus, length):
         """at_once, or 0 for a partition that gives less time or takes no more jobs."""
-        within = seconds(job, tasks, cpus) <= self.partitions[name].hours * 3600
+        within = seconds(job, length) <= self.partitions[name].hours * 3600
         return self.at_once(name, cpus, job.mem) if within and self.jobs[name] >= 1 else 0
 
-    def _refuse(self, label, job, cpus, tasks):
+    def _refuse(self, label, job, cpus, length):
         return ConfigError(
             f"{label}: a job of {cpus} cores, {memory(job.mem, cpus)} and "
-            f"{limit(seconds(job, tasks, cpus))} fits no node or time limit of "
+            f"{limit(seconds(job, length))} fits no node or time limit of "
             f"{', '.join(self.partitions)}, or they take no more jobs"
         )
 
@@ -279,7 +303,7 @@ class _Room:
                 return name
         raise self._refuse(label, job, 1, 1)
 
-    def share(self, label, elements, job, cpus, tasks):
+    def share(self, label, elements, job, cpus, length):
         """An array's elements by partition, as [(partition, elements)]. Each goes where it
         waits for the fewest rounds of elements, the earlier partition on a tie, so the
         first partitions fill before the others."""
@@ -287,13 +311,13 @@ class _Room:
         for element in elements:
             best = None
             for name in self.partitions:
-                at_once = self._open(name, job, cpus, tasks)
+                at_once = self._open(name, job, cpus, length)
                 if at_once:
                     rounds = self.rounds[name] + Fraction(1, at_once)
                     if best is None or math.ceil(rounds) < math.ceil(best[1]):
                         best = (name, rounds)
             if best is None:
-                raise self._refuse(label, job, cpus, tasks)
+                raise self._refuse(label, job, cpus, length)
             name, self.rounds[name] = best
             self.jobs[name] -= 1
             shared[name].append(element)
@@ -316,7 +340,7 @@ class _Render:
         values["image"] = fill(slurm.images[config.engine], values, "site.slurm.images")
         self.command = fill(slurm.command, values, "site.slurm.command")
 
-    def _script(self, name, job, partition, log, lines, tasks=1, cpus=1, array=None):
+    def _script(self, name, job, partition, log, lines, length=1, cpus=1, array=None):
         header = [
             f"--job-name={self.paths.run.name}.{name}",
             f"--account={self.slurm.account}",
@@ -327,7 +351,7 @@ class _Render:
             "--ntasks=1",
             f"--cpus-per-task={cpus}",
             f"--mem={memory(job.mem, cpus)}",
-            f"--time={limit(seconds(job, tasks, cpus))}",
+            f"--time={limit(seconds(job, length))}",
             f"--output={self.paths.logs / self.chain / log}",
         ]
         if array:
@@ -370,7 +394,7 @@ class _Render:
             partition,
             f"{work.file}-%A_%a.out",
             [f"{run} --workers {cpus}" if cpus > 1 else run],
-            work.tasks,
+            work.length(cpus),
             cpus,
             array,
         )

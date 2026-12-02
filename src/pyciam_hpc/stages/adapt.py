@@ -193,6 +193,11 @@ class Adapt(stages.TaskStep):
             for name in ("costs", "optimal_case")
         ]
 
+    def weight(self, task):
+        """A task's regions by its trajectories, in thousands: its time follows both."""
+        regions, pairs = task.region[self.seg_var], task.region["scen_mc"]
+        return (regions.stop - regions.start) * (pairs.stop - pairs.start) / 1000
+
     def _variant(self, scenario, discount):
         """How a scenario of the step reads the costs by case."""
         from pyCIAM.constants import COSTTYPES

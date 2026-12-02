@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The manifest records an input that is not there yet as absent, so a run can start before a later step's input arrives.
 - `gmsl`: the global mean sea level of each bin, beside the per-capita results.
 - `jobs` leaves out a step that only existing results read.
+- A job's time follows the weight of its tasks where they differ in length, as those of `adapt` do.
 
 ## [0.1.0] - 2026-12-01
 
