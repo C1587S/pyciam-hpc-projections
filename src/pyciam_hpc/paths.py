@@ -128,10 +128,14 @@ class RunPaths:
                 raise ConfigError(f"{where}: not a step name; kinds are {', '.join(STEP_WRITES)}")
             # by default one store per step, under the name of the kind's only write
             names = STEP_WRITES[kind] or (step.partition(":")[2],)
+            if kind == "aggregate" and self.config.trajectories:
+                # the finals of a project with trajectories have no views
+                names = ("final",)
             if isinstance(value, str) and len(names) == 1:
                 value = {names[0]: value}
-            wrong = STEP_WRITES[kind] and set(value) != set(names)
-            if not isinstance(value, collections.abc.Mapping) or wrong:
+            if not isinstance(value, collections.abc.Mapping) or (
+                STEP_WRITES[kind] and set(value) != set(names)
+            ):
                 raise ConfigError(f"{where}: expected a path for each of {', '.join(names)}")
             out[step] = {
                 name: _path(fill(str(text), values, where), where) for name, text in value.items()
@@ -339,6 +343,9 @@ class RunPaths:
             if self.config.debug and self.config.debug.segments:
                 writes["every-case"] = self.every_case(base)
             add(4, f"adapt:{base.id}", reads, writes)
+        for s in scenarios:
+            reads = {"costs": self.adapted(s), "ir": self.ir_store(s)}
+            add(6, f"aggregate:{s.id}", reads, {"final": self.final(s)})
 
     def step(self, name):
         """The step of the plan with this name."""

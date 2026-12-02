@@ -243,6 +243,7 @@ def test_the_plan_of_a_project_with_trajectories(staged):
         (2, "sliiders-seg:income-local"),
         (3, "refa:income-local"),
         (4, f"adapt:{scenario.id}"),
+        (6, f"aggregate:{scenario.id}"),
     ]
     adapt = paths.step(f"adapt:{scenario.id}")
     assert paths.step("binmap").existing and adapt.reads["binmap"] == paths.binmap
@@ -417,9 +418,9 @@ def test_a_rescaled_scenario_is_written_by_the_task_of_the_one_it_starts_from(st
     assert fixed.method == "rescale" and fixed.base == optimal
     names = [s.name for s in paths.plan()]
     # one pass of the model, and no income store of its own for the rescaled scenario
-    assert names[-1] == f"adapt:{optimal.id}" and len([n for n in names if "adapt" in n]) == 1
+    assert [n for n in names if n.startswith("adapt:")] == [f"adapt:{optimal.id}"]
     assert [n for n in names if n.startswith("sliiders:")] == ["sliiders:income-local"]
-    adapt = paths.step(names[-1])
+    adapt = paths.step(f"adapt:{optimal.id}")
     assert dict(adapt.writes) == {s.id: paths.adapted(s) for s in (fixed, optimal)}
     finish(step(paths, "refa"))
     step(paths, "sliiders").run()
@@ -446,7 +447,7 @@ def test_a_rescaled_scenario_is_written_by_the_task_of_the_one_it_starts_from(st
 def test_a_rescaled_scenario_alone_still_takes_one_pass(staged, engine):
     paths = staged(["fixedadapt"], overrides=["trajectories.chunk=9"])
     (fixed,) = paths.config.scenarios
-    assert [s.name for s in paths.plan()][-1] == f"adapt:{fixed.base.id}"
+    assert f"adapt:{fixed.base.id}" in [s.name for s in paths.plan()]
     finish(step(paths, "refa"))
     step(paths, "sliiders").run()
     runner = finish(step(paths, "adapt"))
@@ -491,6 +492,88 @@ def test_every_case_is_kept_for_the_segments_named(staged, engine):
     elsewhere = staged(overrides=['debug.segments=["seg_00009"]'])
     with pytest.raises(ConfigError, match=r"debug\.segments: seg_00009 not in the run"):
         step(elsewhere, "adapt").templates()
+
+
+def adapted(paths):
+    """Stages 2 to 5 of a staged run."""
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    return finish(step(paths, "adapt"))
+
+
+def test_regions_add_their_seg_ir_one_after_another(staged, engine):
+    paths = staged(overrides=["trajectories.chunk=9"])
+    scenario = paths.config.scenarios[0]
+    adapted(paths)
+    assert f"aggregate:{scenario.id}" in [s.name for s in paths.plan()]
+    runner = finish(step(paths, "aggregate"))
+    assert type(runner).__name__ == "Regions" and dict(runner.step.writes) == {
+        "final": paths.final(scenario)
+    }
+    costs = xr.open_zarr(paths.adapted(scenario), chunks=None).costs
+    final = xr.open_zarr(paths.final(scenario), chunks=None)
+    assert final.costs.dims == ("impact_region", "case", "year", "scen_mc", "ssp", "iam")
+    assert final.costs.dtype == "float32" and final.costs.encoding["chunks"][0] == 2
+    # in the order the IR store first names them
+    assert list(final.impact_region.values) == ["IR_1", "IR_2", "IR_3"]
+    assert list(final.scenario.values) == [a for a, _ in TRAJECTORIES]
+    assert final.attrs == {"dollar_year": 2019}
+    members = {"IR_1": [0, 1], "IR_2": [2], "IR_3": [3, 4]}
+    for region, positions in members.items():
+        total = costs.isel(seg_ir=positions[0]).values
+        for i in positions[1:]:
+            total = total + costs.isel(seg_ir=i).values
+        assert total.dtype == "float32"
+        np.testing.assert_array_equal(final.costs.sel(impact_region=region).values, total)
+
+
+def test_a_final_holds_the_regions_a_run_covers_in_full(staged, engine):
+    text = '[subset]\nname = "west"\nsegments = ["seg_00001", "seg_00002"]\n'
+    (cfg.CONFIG_DIR / "subsets" / "west.toml").write_text(text)
+    paths = staged(subset="west", overrides=["trajectories.chunk=9"])
+    adapted(paths)
+    final = xr.open_zarr(finish(step(paths, "aggregate")).store, chunks=None)
+    assert list(final.impact_region.values) == ["IR_1", "IR_2"]
+
+
+def test_a_run_that_covers_no_region_in_full_has_no_final(staged, engine):
+    # seg_00001 leaves IR_1 without seg_00002's part, and seg_00003 IR_3 without seg_00004's
+    paths = staged(subset="pair", overrides=["trajectories.chunk=9"])
+    adapted(paths)
+    with pytest.raises(stages.StepError, match="covers no impact region in full"):
+        step(paths, "aggregate").templates()
+
+
+def test_regions_wait_for_every_seg_ir(staged, engine, capsys):
+    paths = staged(overrides=["trajectories.chunk=9"])
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    adapt = step(paths, "adapt")
+    adapt.prepare()
+    stages.run_tasks(adapt, adapt.grid().tasks()[:3], log=lambda line: None)
+    runner = step(paths, "aggregate")
+    runner.prepare()
+    with pytest.raises(stages.StepError):
+        stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    assert "stages 4 and 5 have not written seg_00004_IR_3" in capsys.readouterr().err
+    assert len(runner.unfinished()) == 1
+
+
+def test_finals_in_the_dollars_of_the_output_year(staged, engine):
+    plain = staged(overrides=["trajectories.chunk=9"])
+    adapted(plain)
+    # read now: the second run writes its final in the same place
+    base = xr.open_zarr(finish(step(plain, "aggregate")).store, chunks=None).load()
+    paths = staged(overrides=["trajectories.chunk=9", "dollars.output_year=2025"])
+    runner = step(paths, "aggregate")
+    runner.prepare(overwrite=True)
+    stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    later = xr.open_zarr(runner.store, chunks=None)
+    factor = later.attrs["deflator_factor"]
+    assert later.attrs["dollar_year"] == 2025 and factor > 1
+    np.testing.assert_array_equal(
+        later.costs.values, (base.costs.values.astype("float64") * factor).astype("float32")
+    )
 
 
 def test_a_segment_without_refa_is_refused(staged, engine, capsys):

@@ -44,4 +44,4 @@ def test_plan_of_a_project_with_trajectories(capsys):
     out = capsys.readouterr().out
     assert "reads  samples: " in out and "exists binmap: " in out
     assert "\nstage 4 calc: adapt:income-local.climate-local" in out
-    assert "optimize:" not in out and "aggregate:" not in out
+    assert "optimize:" not in out and "_gadmid" not in out

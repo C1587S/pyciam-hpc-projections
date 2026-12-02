@@ -219,6 +219,7 @@ def load(config, paths, step):
         optimize,
         refa,
         refa_median,
+        regions,
         slr,
     )
 
@@ -230,7 +231,7 @@ def load(config, paths, step):
         "calc": (calc.Calc,),
         "optimize": (optimize.Optimize,),
         "adapt": (adapt.Adapt,),
-        "aggregate": (aggregate.Aggregate,),
+        "aggregate": (aggregate.Aggregate, regions.Regions),
     }
     if step.existing:
         raise ConfigError(f"{step.name} is an existing result and does not run")
