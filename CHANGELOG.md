@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stage 3 with the regional-scc engine: one refA per segment, under the median sea level without climate change. A scenario may have its own refA.
 - Projects whose trajectories a GMSL bin map selects, with stages 4 and 5 in one step, `adapt`, in tasks of whole segments. Config tables added from here on leave the hash of a config that does not set them as it was.
 - Scenarios with `income = own_2000_2014` and `method = rescale`, written by the task that computes the costs they start from.
+- `debug.segments`: segments whose costs of every case and cost type `adapt` also writes.
 
 ## [0.1.0] - 2026-12-01
 

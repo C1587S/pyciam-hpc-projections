@@ -28,6 +28,11 @@ batch = 50
 # the memory
 elev_slices = 0
 
+# Segments for which the adapt step also writes the costs of every case and cost type,
+# as float32: 2 GB a region with every trajectory.
+[debug]
+segments = []
+
 # Finals are converted from the store's dollars to the output year's with the US GDP
 # implicit price deflator in data/gdpdef.csv.
 [dollars]

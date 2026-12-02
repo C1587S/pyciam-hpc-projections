@@ -44,6 +44,8 @@ Stage 6 adds the seg_ir of a region in float32, where the order of the terms sho
 
 A project with a `[trajectories]` table runs the trajectories its bin map names: each pair of scenario and sample once, and the sea level without climate change of each of their samples. Its output keeps every model year, so the costs of all ten cases cannot be stored, and the least-cost case is that of a whole segment. An `adapt` task therefore takes a whole segment and `chunk` trajectories, gives pyCIAM `batch` of them at a time for each region, and writes two cases summed over cost types, with the case chosen. The same task writes the scenarios that start from those costs by case, each in its own store: one with `method = rescale` multiplies the storm costs by (1 - mean rho 2000-2014) / (1 - rho) and decides again.
 
+For the segments in `debug.segments` the task also writes what it otherwise drops, the costs and NPV of every case and cost type, to `runs/<scenario id>/every-case.zarr`.
+
 It decides as earlier runs did, on what they had stored: costs and NPV in float32, the cost types added one after another, and the NPV of a segment's regions added before no adaptation is given a tie.
 
 ## Completeness

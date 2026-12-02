@@ -454,6 +454,45 @@ def test_a_rescaled_scenario_alone_still_takes_one_pass(staged, engine):
     assert not paths.adapted(fixed.base).exists()
 
 
+def test_every_case_is_kept_for_the_segments_named(staged, engine):
+    from pyCIAM.constants import COSTTYPES, SOLVCASES
+
+    paths = staged(overrides=['debug.segments=["seg_00002"]', "trajectories.chunk=9"])
+    scenario = paths.config.scenarios[0]
+    adapt = paths.step(f"adapt:{scenario.id}")
+    assert adapt.writes["every-case"] == paths.every_case(scenario)
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    runner = finish(step(paths, "adapt"))
+    assert len(runner.targets()) == 2
+    kept = xr.open_zarr(paths.every_case(scenario), chunks=None)
+    assert list(kept.seg_ir.values) == SEG_IRS[1:3]
+    assert kept.costs.dims == ("seg_ir", "case", "costtype", "year", "scen_mc", "ssp", "iam")
+    assert kept.costs.dtype == "float32" and kept.npv.dtype == "float32"
+    assert list(kept.case.values) == list(SOLVCASES) and list(kept.year.values) == list(MODEL_YEARS)
+    name, region = "ssp2_wf_1_7", SEG_IRS[2]
+    dfact = (1 / (1 + 0.02)) ** (MODEL_YEARS - 2005)
+    for case in (0, 4, 9):
+        exact = np.array(
+            [
+                [cost(case, k, region, name, y, "SSP3", "OECD") for y in MODEL_YEARS]
+                for k in range(len(COSTTYPES))
+            ]
+        )
+        cell = {"seg_ir": region, "scen_mc": name, "ssp": "SSP3", "iam": "OECD"}
+        found = kept.isel(case=case).sel(cell)
+        np.testing.assert_array_equal(found.costs.values, exact.astype("float32"))
+        np.testing.assert_allclose(float(found.npv), (exact.sum(axis=0) * dfact).sum(), rtol=1e-6)
+    # the results are those of a run that keeps nothing more
+    out = xr.open_zarr(paths.adapted(scenario), chunks=None)
+    costs, _ = expected(paths, SEG_IRS[1:3], pd.MultiIndex.from_tuples(TRAJECTORIES))
+    np.testing.assert_array_equal(out.costs.sel(seg_ir=SEG_IRS[1:3]).values, costs)
+
+    elsewhere = staged(overrides=['debug.segments=["seg_00009"]'])
+    with pytest.raises(ConfigError, match=r"debug\.segments: seg_00009 not in the run"):
+        step(elsewhere, "adapt").templates()
+
+
 def test_a_segment_without_refa_is_refused(staged, engine, capsys):
     paths = staged()
     step(paths, "sliiders").run()

@@ -151,6 +151,14 @@ class Trajectories:
 
 
 @dataclass(frozen=True)
+class Debug:
+    """What a run keeps beyond its results. For the segments named, the step that decides
+    the least-cost case also writes the costs of every case and cost type."""
+
+    segments: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Subset:
     """A smaller run: whole segments, and the first samples of the SLR store (0 is all)
     or, of the trajectories of a bin map, those of some of its years (none is all)."""
@@ -180,6 +188,7 @@ class Config:
     )
     subset: Subset = Subset()
     trajectories: Trajectories | None = dataclasses.field(default=None, metadata=LATER)
+    debug: Debug | None = dataclasses.field(default=None, metadata=LATER)
 
     def to_dict(self):
         return _plain(self)
@@ -245,6 +254,8 @@ def _check(config):
     if config.trajectories is None:
         if config.subset.years:
             raise ConfigError("subset.years are years of a bin map; the project has none")
+        if config.debug and config.debug.segments:
+            raise ConfigError("debug.segments keeps what only a project with trajectories drops")
         rescaled = [s.id for s in config.scenarios if s.method == "rescale"]
         if rescaled:
             raise ConfigError(

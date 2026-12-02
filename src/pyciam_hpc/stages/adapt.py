@@ -79,7 +79,10 @@ class Adapt(stages.TaskStep):
     def __init__(self, config, paths, step):
         super().__init__(config, paths, step)
         self.seg_var, self.mc_dim = config.grid.seg_var, config.grid.mc_dim
-        self.stores = {registry.from_id(name): store for name, store in step.writes.items()}
+        writes = dict(step.writes)
+        # for the segments a run names, what a task otherwise drops once it has decided
+        self.every_case = writes.pop("every-case", None)
+        self.stores = {registry.from_id(name): store for name, store in writes.items()}
 
     @cached_property
     def econ(self):
@@ -139,7 +142,42 @@ class Adapt(stages.TaskStep):
             scenario=("scen_mc", zarrio.strings(self.trajectories.get_level_values("scenario"))),
             **{self.mc_dim: ("scen_mc", self.trajectories.get_level_values(self.mc_dim).values)},
         )
-        return dict.fromkeys(self.stores.values(), ds)
+        templates = dict.fromkeys(self.stores.values(), ds)
+        if self.every_case:
+            templates[self.every_case] = self._every_case_template(coords)
+        return templates
+
+    @cached_property
+    def kept_whole(self):
+        """The segments whose costs of every case are kept, which the run must hold."""
+        if not self.every_case:
+            return frozenset()
+        names = self.config.debug.segments
+        missing = sorted(set(names) - set(self.layout[1]))
+        if missing:
+            raise ConfigError(f"debug.segments: {', '.join(missing[:3])} not in the run")
+        return frozenset(names)
+
+    def _every_case_template(self, coords):
+        from pyCIAM.constants import COSTTYPES, SOLVCASES
+
+        regions, segs, _ = self.layout
+        coords = {
+            self.seg_var: regions[np.isin(segs, sorted(self.kept_whole))],
+            "case": SOLVCASES,
+            "costtype": COSTTYPES,
+            "year": self.model_years,
+            **{d: coords[d] for d in ("scen_mc", "ssp", "iam")},
+        }
+        costs = tuple(coords)
+        return zarrio.template(
+            coords,
+            self._chunks(),
+            {
+                "costs": (costs, "float32"),
+                "npv": (tuple(d for d in costs if d not in ("costtype", "year")), "float32"),
+            },
+        )
 
     def grid(self):
         regions, _, starts = self.layout
@@ -266,12 +304,16 @@ class Adapt(stages.TaskStep):
         shape = (len(pairs), self.econ.sizes["ssp"], self.econ.sizes["iam"])
         costs = {s: np.empty((len(mine), 2, len(kept), *shape), "float32") for s in variants}
         optimal = {s: np.empty(shape, "uint8") for s in variants}
+        whole = segs[span][0] in self.kept_whole
+        every = []
         for start in range(0, len(pairs), size):
             batch = slice(start, min(start + size, len(pairs)))
             parts = [
                 self._costs(loaded.get(region) or self._inputs(region, pairs), batch)
                 for region in mine
             ]
+            if whole:
+                every.append(parts)
             for scenario, variant in variants.items():
                 read = [
                     variant.totals(by_type, npv, region)
@@ -283,6 +325,8 @@ class Adapt(stages.TaskStep):
                     chosen = np.take_along_axis(total, best[None, None], axis=0)[0]
                     costs[scenario][i, 0, :, batch] = total[0][kept]
                     costs[scenario][i, 1, :, batch] = chosen[kept]
+        if whole:
+            self._write_every_case(mine, pairs, every)
         dims = (self.seg_var, "case", "year", "scen_mc", "ssp", "iam")
         for scenario, store in self.stores.items():
             block = xr.Dataset(
@@ -302,3 +346,32 @@ class Adapt(stages.TaskStep):
                 },
             )
             zarrio.write_region(block, store)
+
+    def _write_every_case(self, regions, pairs, batches):
+        """batches holds, for each batch of trajectories, the costs and NPV of each region."""
+        from pyCIAM.constants import COSTTYPES, SOLVCASES
+
+        costs = np.stack(
+            [np.concatenate([b[i][0] for b in batches], axis=3) for i in range(len(regions))]
+        )
+        npv = np.stack(
+            [np.concatenate([b[i][1] for b in batches], axis=1) for i in range(len(regions))]
+        )
+        block = xr.Dataset(
+            {
+                "costs": (
+                    (self.seg_var, "case", "costtype", "year", "scen_mc", "ssp", "iam"),
+                    costs,
+                ),
+                "npv": ((self.seg_var, "case", "scen_mc", "ssp", "iam"), npv),
+            },
+            coords={
+                self.seg_var: regions,
+                "case": SOLVCASES,
+                "costtype": COSTTYPES,
+                "year": self.model_years,
+                "scen_mc": trajectories.names(pairs),
+                **{d: self.econ[d].values for d in ("ssp", "iam")},
+            },
+        )
+        zarrio.write_region(block, self.every_case)

@@ -207,6 +207,10 @@ class RunPaths:
             or self.stores / "runs" / scenario.id / "costs.zarr"
         )
 
+    def every_case(self, scenario):
+        """The costs of every case and cost type, for the segments a run keeps them for."""
+        return self.stores / "runs" / scenario.base.id / "every-case.zarr"
+
     def costs_by_case(self, scenario):
         """Stages 4 and 5 write one store; an existing optimize result stands for both."""
         return (
@@ -331,7 +335,10 @@ class RunPaths:
                 "surge_lookup": self.input("surge_lookup_seg_ir"),
                 "binmap": self.binmap,
             }
-            add(4, f"adapt:{base.id}", reads, {s.id: self.adapted(s) for s in variants})
+            writes = {s.id: self.adapted(s) for s in variants}
+            if self.config.debug and self.config.debug.segments:
+                writes["every-case"] = self.every_case(base)
+            add(4, f"adapt:{base.id}", reads, writes)
 
     def step(self, name):
         """The step of the plan with this name."""
