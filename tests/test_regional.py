@@ -244,6 +244,8 @@ def test_the_plan_of_a_project_with_trajectories(staged):
         (3, "refa:income-local"),
         (4, f"adapt:{scenario.id}"),
         (6, f"aggregate:{scenario.id}"),
+        (7, f"percapita:{scenario.id}"),
+        (7, "combine"),
     ]
     adapt = paths.step(f"adapt:{scenario.id}")
     assert paths.step("binmap").existing and adapt.reads["binmap"] == paths.binmap
@@ -594,3 +596,145 @@ def test_a_segment_without_refa_is_refused(staged, engine, capsys):
 def test_years_of_a_bin_map_need_one(run):
     with pytest.raises(ConfigError, match=r"subset\.years are years of a bin map"):
         run(subset=early())
+
+
+HIERIDS = {1: "AAA.1", 2: "BBB.2", 3: "CCC.3"}
+MODELS = ["IIASA GDP", "OECD Env-Growth"]
+
+
+@pytest.fixture
+def peopled(staged):
+    """Staged run paths with a population for IR_1 and IR_3 and the regions' names."""
+
+    def make(*args, **kwargs):
+        paths = staged(*args, **kwargs)
+        if not paths.input("population").exists():
+            rng = np.random.default_rng(3)
+            people = rng.uniform(1e3, 1e5, (len(SSPS), 2, len(MODELS), 3)).astype("float32")
+            # nobody lives in CCC.3 under SSP3 of the second model in 2021
+            people[1, 1, 1, 1] = 0
+            population = xr.Dataset(
+                {"pop": (("ssp", "region", "model", "year"), people)},
+                coords={
+                    "ssp": SSPS,
+                    "region": np.array(["AAA.1", "CCC.3"], dtype=object),
+                    "model": np.array(MODELS, dtype=object),
+                    "year": [2020, 2021, 2022],
+                },
+            )
+            population.to_zarr(paths.input("population"), zarr_format=2)
+            names = pd.DataFrame(
+                {"hierid": HIERIDS.values()}, index=pd.Index(HIERIDS, name="gadmid")
+            )
+            names.to_parquet(paths.input("region_names"))
+        return paths
+
+    return make
+
+
+def per_capita(final, binmap, population, region, hierid, years):
+    """histclim and delta of one region, cell by cell as the script this follows."""
+    costs = final.costs.sel(impact_region=region, case="optimalfixed", year=years)
+    costs = costs.transpose("year", "scen_mc", "ssp", "iam").values
+    people = (
+        population["pop"].sel(region=hierid, year=years).transpose("ssp", "model", "year").values
+    )
+    position = {name: i for i, name in enumerate(final.scen_mc.values)}
+    shape = (len(years), binmap.sizes["batch"], binmap.sizes["slr"], len(MODELS), len(SSPS))
+    histclim, delta = (np.full(shape, np.nan, dtype="float32") for _ in range(2))
+    for y, year in enumerate(years):
+        for b in range(shape[1]):
+            for g in range(shape[2]):
+                scenario = str(binmap.scenario.sel(year=year).values[b, g])
+                sample = int(binmap["sample"].sel(year=year).values[b, g])
+                if not scenario:
+                    continue
+                changed, same = position[f"{scenario}_{sample}"], position[f"ncc_ar6_{sample}"]
+                for s in range(len(SSPS)):
+                    for m in range(len(MODELS)):
+                        pop = people[s, m, y]
+                        if pop > 0:
+                            histclim[y, b, g, m, s] = costs[y, same, s, m] / pop
+                            delta[y, b, g, m, s] = (
+                                costs[y, changed, s, m] - costs[y, same, s, m]
+                            ) / pop
+    return histclim, delta
+
+
+def to_finals(paths):
+    adapted(paths)
+    for s in [s for s in paths.plan() if s.kind == "aggregate"]:
+        finish(stages.load(paths.config, paths, s))
+
+
+def test_per_capita_damages_by_bin(peopled, engine):
+    paths = peopled(overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"])
+    scenario = paths.config.scenarios[0]
+    to_finals(paths)
+    runner = finish(step(paths, "percapita"))
+    assert runner.step.reads["population"] == paths.input("population")
+    out = xr.open_zarr(paths.percapita(scenario), chunks=None)
+    assert out.histclim.dims == ("region", "year", "batch", "slr", "model", "ssp")
+    assert out.delta.dtype == "float32" and out.attrs["units"] == "USD per capita"
+    assert out.attrs["dollar_year"] == 2019
+    # IR_2 has no population in the store, and is left out
+    assert list(out.region.values) == ["AAA.1", "CCC.3"]
+    assert list(out.year.values) == [2020, 2021] and list(out.batch.values) == ["batch0", "batch1"]
+    assert list(out.model.values) == MODELS and list(out.ssp.values) == SSPS
+    final = xr.open_zarr(paths.final(scenario), chunks=None)
+    binmap = xr.open_zarr(paths.binmap, chunks=None)
+    population = xr.open_zarr(paths.input("population"), chunks=None)
+    for region, hierid in (("IR_1", "AAA.1"), ("IR_3", "CCC.3")):
+        histclim, delta = per_capita(final, binmap, population, region, hierid, [2020, 2021])
+        np.testing.assert_array_equal(out.histclim.sel(region=hierid).values, histclim)
+        np.testing.assert_array_equal(out.delta.sel(region=hierid).values, delta)
+    # the empty bin of 2020, and the cell nobody lives in
+    assert np.isnan(out.delta.sel(year=2020).isel(batch=1, slr=1)).all()
+    nobody = out.delta.sel(region="CCC.3", year=2021, model=MODELS[1], ssp=SSPS[1])
+    # the bin for two regions, models and SSPs, and the cell for its four bins and batches
+    assert np.isnan(nobody).all() and int(np.isnan(out.delta).sum()) == 8 + 4
+    assert np.isfinite(out.histclim.sel(region="AAA.1", year=2021)).all()
+
+
+def test_the_scenarios_of_a_run_join_along_adapt_type(peopled, engine):
+    paths = peopled(
+        ["optimal", "fixedadapt"], overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"]
+    )
+    to_finals(paths)
+    for s in [s for s in paths.plan() if s.kind == "percapita"]:
+        finish(stages.load(paths.config, paths, s))
+    combine = paths.step("combine")
+    assert set(combine.reads) == {s.id for s in paths.config.scenarios}
+    runner = stages.load(paths.config, paths, combine)
+    assert not runner.done()
+    runner.run()
+    both = xr.open_zarr(paths.combined, chunks=None)
+    assert both.delta.dims == ("adapt_type", "region", "year", "batch", "slr", "model", "ssp")
+    # under the names the project gives its scenarios
+    assert list(both.adapt_type.values) == ["fixedadapt", "optimal"]
+    assert both.delta.encoding["chunks"][0] == 1
+    for scenario, label in zip(paths.config.scenarios, ["optimal", "fixedadapt"], strict=True):
+        one = xr.open_zarr(paths.percapita(scenario), chunks=None)
+        for name in ("histclim", "delta"):
+            np.testing.assert_array_equal(both[name].sel(adapt_type=label).values, one[name].values)
+    assert (both.delta.sel(adapt_type="optimal") != both.delta.sel(adapt_type="fixedadapt")).any()
+
+
+def test_a_subset_of_years_has_per_capita_damages_for_them(peopled, engine):
+    paths = peopled(
+        subset=early(2021), overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"]
+    )
+    # two segments that cover no region between them: the finals come from a whole run
+    whole = peopled(overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"])
+    to_finals(whole)
+    runner = step(paths, "percapita")
+    assert list(runner.years) == [2021]
+
+
+def test_a_region_without_a_name_is_refused(peopled, engine):
+    paths = peopled(overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"])
+    to_finals(paths)
+    names = pd.DataFrame({"hierid": ["AAA.1"]}, index=pd.Index([1], name="gadmid"))
+    names.to_parquet(paths.input("region_names"))
+    with pytest.raises(stages.StepError, match="has no region 2"):
+        step(paths, "percapita").templates()

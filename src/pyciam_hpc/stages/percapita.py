@@ -1,0 +1,181 @@
+"""Stage 7: per-capita damages by GMSL bin, for the trajectories of a bin map.
+
+For each impact region, year, bin and batch, the bin map names a trajectory. `histclim` is
+the cost of the least-cost case in that year under the same sample without climate change,
+and `delta` the cost under the trajectory less that one, both divided by the region's
+population.
+"""
+
+from functools import cached_property
+
+import dask
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from pyciam_hpc import config as cfg
+from pyciam_hpc import registry, stages, zarrio
+from pyciam_hpc.tasks import TaskGrid
+
+ENGINES = ("regional-scc",)
+
+CASE = "optimalfixed"
+REGION_CHUNK = 100
+YEAR_CHUNK = 10
+ORDER = ("region", "year", "batch", "slr", "model", "ssp")
+
+
+class PerCapita(stages.TaskStep):
+    def __init__(self, config, paths, step):
+        super().__init__(config, paths, step)
+        self.store = step.writes["percapita"]
+        self.mc_dim = config.grid.mc_dim
+
+    @cached_property
+    def final(self):
+        return xr.open_zarr(str(self.step.reads["final"]), chunks=None)
+
+    @cached_property
+    def binmap(self):
+        return xr.open_zarr(str(self.step.reads["binmap"]), chunks=None).load()
+
+    @cached_property
+    def population(self):
+        return xr.open_zarr(str(self.step.reads["population"]), chunks=None)["pop"]
+
+    @cached_property
+    def years(self):
+        """The years both the bin map and the finals have: of a subset, its own."""
+        common = set(self.binmap.year.values.tolist()) & set(self.final.year.values.tolist())
+        if self.config.subset.years:
+            common &= set(self.config.subset.years)
+        if not common:
+            raise stages.StepError("the bin map and the finals share no year")
+        return np.array(sorted(common))
+
+    @cached_property
+    def regions(self):
+        """(impact region, its name in the population store) for the regions of the finals
+        that have a population there."""
+        table = pd.read_parquet(self.step.reads["region_names"], columns=["hierid"]).hierid
+        known = set(zarrio.strings(self.population.region.values))
+        out = []
+        for region in zarrio.strings(self.final[self.config.grid.agg_var].values):
+            number = int(region.split("_")[1])
+            if number not in table.index:
+                raise stages.StepError(f"{self.step.reads['region_names']} has no region {number}")
+            if table.loc[number] in known:
+                out.append((region, table.loc[number]))
+        if not out:
+            raise stages.StepError("no region of the finals has a population")
+        return out
+
+    @cached_property
+    def models(self):
+        """The population's name for each IAM of the finals."""
+        names = self.config.output.iam_names
+        return [names.get(iam, iam) for iam in zarrio.strings(self.final.iam.values)]
+
+    @cached_property
+    def positions(self):
+        """Where in the finals the trajectory of each year, batch and bin is, with and
+        without climate change; -1 for an empty bin or a trajectory the run left out."""
+        binmap = self.binmap.sel(year=self.years).transpose("year", "batch", "slr")
+        position = {name: i for i, name in enumerate(zarrio.strings(self.final.scen_mc.values))}
+        scenario = zarrio.strings(binmap.scenario.values)
+        sample = binmap[self.mc_dim].values
+        ncc = f"ncc_{self.config.slr.name}"
+        with_, without = (np.full(scenario.shape, -1) for _ in range(2))
+        for index in np.ndindex(scenario.shape):
+            if scenario[index] in ("", "nan") or pd.isna(sample[index]):
+                continue
+            with_[index] = position.get(f"{scenario[index]}_{int(sample[index])}", -1)
+            without[index] = position.get(f"{ncc}_{int(sample[index])}", -1)
+        return with_, without
+
+    def templates(self):
+        coords = {
+            "region": [name for _, name in self.regions],
+            "year": self.years,
+            "batch": [f"batch{i}" for i in range(self.binmap.sizes["batch"])],
+            "slr": self.binmap.slr.values,
+            "model": self.models,
+            "ssp": self.final.ssp.values,
+        }
+        ds = zarrio.template(
+            coords,
+            {"region": REGION_CHUNK, "year": YEAR_CHUNK},
+            {"histclim": (ORDER, "float32"), "delta": (ORDER, "float32")},
+        )
+        ds.attrs = {"units": "USD per capita", **self.final.attrs}
+        return {self.store: ds}
+
+    def grid(self):
+        chunk = {"region": REGION_CHUNK}
+        return TaskGrid({"region": len(self.regions)}, chunk, chunk, column="region")
+
+    def targets(self):
+        return [stages.Target(self.store, name) for name in ("histclim", "delta")]
+
+    def run(self, task):
+        regions = self.regions[task.region["region"]]
+        with_, without = self.positions
+        years = np.arange(len(self.years))[:, None, None]
+        chosen = (with_ >= 0) & (without >= 0)
+        costs = self.final.costs.sel(case=CASE, year=self.years)
+        costs = costs.transpose(self.config.grid.agg_var, "year", "scen_mc", "ssp", "iam")
+        people = self.population.sel(
+            year=self.years, ssp=self.final.ssp.values, model=self.models
+        ).transpose("region", "year", "ssp", "model")
+        histclim, delta = [], []
+        for region, name in regions:
+            mine = costs.sel({self.config.grid.agg_var: region}).values
+            if np.isnan(mine).any():
+                raise stages.StepError(f"null costs in the final of {region}")
+            # by year, batch and bin, then SSP and IAM
+            changed, same = mine[years, with_], mine[years, without]
+            pop = people.sel(region=name).values[:, None, None]
+            valid = chosen[..., None, None] & (pop > 0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                histclim.append(np.where(valid, same / pop, np.nan))
+                delta.append(np.where(valid, (changed - same) / pop, np.nan))
+        inner = ("region", "year", "batch", "slr", "ssp", "model")
+        block = xr.Dataset(
+            {"histclim": (inner, np.stack(histclim)), "delta": (inner, np.stack(delta))},
+            coords={
+                "region": [name for _, name in regions],
+                "year": self.years,
+                "batch": [f"batch{i}" for i in range(self.binmap.sizes["batch"])],
+                "slr": self.binmap.slr.values,
+                "ssp": self.final.ssp.values,
+                "model": self.models,
+            },
+        )
+        zarrio.write_region(block, self.store)
+
+
+class Combined(stages.StoreStep):
+    """The per-capita results of a run's scenarios in one store, along `adapt_type`, under
+    the names the project gives them."""
+
+    def labels(self):
+        names = registry.load_names(cfg.CONFIG_DIR / "scenarios.toml").get(self.config.project, {})
+        by_id = {}
+        for name, scenario in names.items():
+            by_id.setdefault(scenario.id, name)
+        return {key: by_id.get(key, key) for key in self.step.reads}
+
+    def dataset(self):
+        labels = self.labels()
+        parts = [
+            xr.open_zarr(str(self.step.reads[key]), chunks={}).expand_dims(adapt_type=[label])
+            for key, label in sorted(labels.items(), key=lambda item: item[1])
+        ]
+        ds = xr.concat(parts, dim="adapt_type", join="exact", combine_attrs="drop_conflicts")
+        ds = ds.transpose("adapt_type", *ORDER)
+        return ds.chunk({"adapt_type": 1, "region": REGION_CHUNK, "year": YEAR_CHUNK})
+
+    def run(self, overwrite=False):
+        # in this thread, as the rest of the process
+        with dask.config.set(scheduler="synchronous"):
+            super().run(overwrite)

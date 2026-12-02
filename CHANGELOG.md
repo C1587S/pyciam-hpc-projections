@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Scenarios with `income = own_2000_2014` and `method = rescale`, written by the task that computes the costs they start from.
 - `debug.segments`: segments whose costs of every case and cost type `adapt` also writes.
 - Stage 6 with the regional-scc engine: the regions a run covers in full, their seg_ir added one after another.
+- Stage 7: per-capita damages by GMSL bin, and `combine`, the scenarios of a run along `adapt_type`.
 
 ## [0.1.0] - 2026-12-01
 

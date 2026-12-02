@@ -11,7 +11,15 @@ from types import MappingProxyType
 
 from pyciam_hpc.config import ConfigError
 
-STAGES = {1: "slr", 2: "inputs", 3: "refa", 4: "calc", 5: "optimize", 6: "aggregate"}
+STAGES = {
+    1: "slr",
+    2: "inputs",
+    3: "refa",
+    4: "calc",
+    5: "optimize",
+    6: "aggregate",
+    7: "percapita",
+}
 
 # the gadmid and coastal-gadmid views of each final store
 FINAL_VIEWS = ("gadmid", "gadmid_coastal")
@@ -28,6 +36,8 @@ STEP_WRITES = {
     "optimize": ("costs",),
     "adapt": None,
     "aggregate": ("final", *FINAL_VIEWS),
+    "percapita": ("percapita",),
+    "combine": ("combined",),
 }
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -230,6 +240,17 @@ class RunPaths:
             f"{scenario.id}_{view}.zarr" if view else f"{scenario.id}.zarr"
         )
 
+    def percapita(self, scenario):
+        return (
+            self._existing(f"percapita:{scenario.id}", "percapita")
+            or self.outputs / f"{scenario.id}_percapita.zarr"
+        )
+
+    @property
+    def combined(self):
+        """The per-capita results of every scenario of the run."""
+        return self._existing("combine", "combined") or self.outputs / "percapita.zarr"
+
     def _ir_store(self, key):
         return self._existing(f"sliiders:{key}", "ir") or self.stores / "sliiders" / f"{key}.zarr"
 
@@ -295,7 +316,7 @@ class RunPaths:
             add(3, f"refa:{key}", reads, {"refa": self._refa(key)})
 
         if self.config.trajectories:
-            self._trajectory_steps(add, scenarios)
+            self._trajectory_steps(add, given, scenarios)
             return list(steps.values())
 
         for s in scenarios:
@@ -325,7 +346,7 @@ class RunPaths:
             add(6, f"aggregate:{s.id}", reads, writes)
         return list(steps.values())
 
-    def _trajectory_steps(self, add, scenarios):
+    def _trajectory_steps(self, add, given, scenarios):
         """Stage 4 on, for a project whose trajectories a bin map selects."""
         # a step computes the costs by case once, for every scenario that starts from them
         passes = {}
@@ -346,6 +367,15 @@ class RunPaths:
         for s in scenarios:
             reads = {"costs": self.adapted(s), "ir": self.ir_store(s)}
             add(6, f"aggregate:{s.id}", reads, {"final": self.final(s)})
+        for s in scenarios:
+            reads = {
+                "final": self.final(s),
+                "binmap": self.binmap,
+                "population": given("population"),
+                "region_names": given("region_names"),
+            }
+            add(7, f"percapita:{s.id}", reads, {"percapita": self.percapita(s)})
+        add(7, "combine", {s.id: self.percapita(s) for s in scenarios}, {"combined": self.combined})
 
     def step(self, name):
         """The step of the plan with this name."""

@@ -59,4 +59,4 @@ runs/<scenario id>/costs-by-case.zarr   stages 4 and 5
 runs/<scenario id>/costs.zarr           stages 4 and 5 as adapt
 ```
 
-Finals go to `<outputs>/<project>/<run id>/<scenario id>.zarr`, plus `_gadmid` and `_gadmid_coastal` views. Writes outside the work and outputs roots, or under a read-only path, are refused.
+Finals go to `<outputs>/<project>/<run id>/<scenario id>.zarr`, plus `_gadmid` and `_gadmid_coastal` views or, for a project with trajectories, `<scenario id>_percapita.zarr` and `percapita.zarr` for all its scenarios. Writes outside the work and outputs roots, or under a read-only path, are refused.

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -128,3 +129,11 @@ def test_run_writes_the_manifest_and_a_record(run, capsys):
         cli.main([*argv, "--set", "params.dr=0.03", "--run-id", "r1", "sliiders:income-local"]) == 2
     )
     assert "give another --run-id" in capsys.readouterr().err
+
+
+def test_an_input_of_one_file_is_fingerprinted_whole(tmp_path):
+    names = tmp_path / "names.parquet"
+    names.write_bytes(b"regions")
+    found = manifest.fingerprint(names)
+    assert found["files"] == 1 and found["bytes"] == 7
+    assert found["sha256"] == hashlib.sha256(b"regions").hexdigest()

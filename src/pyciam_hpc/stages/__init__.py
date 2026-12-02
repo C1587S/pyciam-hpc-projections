@@ -217,6 +217,7 @@ def load(config, paths, step):
         calc,
         inputs,
         optimize,
+        percapita,
         refa,
         refa_median,
         regions,
@@ -232,6 +233,8 @@ def load(config, paths, step):
         "optimize": (optimize.Optimize,),
         "adapt": (adapt.Adapt,),
         "aggregate": (aggregate.Aggregate, regions.Regions),
+        "percapita": (percapita.PerCapita,),
+        "combine": (percapita.Combined,),
     }
     if step.existing:
         raise ConfigError(f"{step.name} is an existing result and does not run")

@@ -103,6 +103,10 @@ def fingerprint(store):
     store = Path(store)
     if not store.exists():
         raise ConfigError(f"{store} does not exist")
+    if store.is_file():
+        # an input that is one file, read whole
+        content = hashlib.sha256(store.read_bytes()).hexdigest()
+        return {"path": str(store), "files": 1, "bytes": store.stat().st_size, "sha256": content}
     digest, files, size = hashlib.sha256(), 0, 0
     for directory, subdirs, names in os.walk(store):
         subdirs.sort()

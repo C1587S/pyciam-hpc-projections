@@ -69,6 +69,10 @@ surge_lookup_seg = "{inputs}/legacy/surge-lookup/surge-lookup-seg.zarr"
 surge_lookup_seg_ir = "{inputs}/legacy/surge-lookup/surge-lookup-seg-ir.zarr"
 # population by impact region, SSP and year; its 2010 values weigh the global rho
 national_population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/zarrs/integration-econ-bc39.zarr"
+# population by impact region, SSP, model and year: what stage 7 divides by
+population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/zarrs/integration-econ-bc39.zarr"
+# the name of each impact region in that store, by the region's number
+region_names = "{cil}/gcp/inequality/coastal/impact_regions_v0.1.parquet"
 # Every sample of each workflow and SSP on a grid of sites, 689 GB. Stage 1 reads the
 # chunk files of the sites nearest to its segments, so a copy needs only those, for as
 # long as stage 1 runs.
