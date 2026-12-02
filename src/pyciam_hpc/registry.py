@@ -15,11 +15,11 @@ AXES = {
 # What the stages support. The registry takes every combination; a run refuses
 # the rest before anything starts.
 SUPPORTED = {
-    "income": {"local", "global"},
+    "income": {"local", "own_2000_2014", "global"},
     "climate": {"local", "global"},
     "weights": {None, "coastal_pop_2014", "national_pop_ssp2_iiasa_2010"},
     "refa": {"shared", "own"},
-    "method": {"full"},
+    "method": {"full", "rescale"},
 }
 
 
@@ -66,6 +66,14 @@ class Scenario:
         """Names the stage 2 store: it depends on income and weights only."""
         key = f"income-{self.income}"
         return f"{key}.weights-{self.weights}" if self.weights else key
+
+    @property
+    def base(self):
+        """The scenario whose costs by case this one starts from: itself, or with
+        method=rescale the one of local income, whose storm costs it rescales."""
+        if self.method == "rescale":
+            return Scenario(income="local", climate=self.climate)
+        return self
 
     @property
     def refa_key(self):

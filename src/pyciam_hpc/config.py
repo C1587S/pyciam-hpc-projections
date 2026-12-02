@@ -245,6 +245,12 @@ def _check(config):
     if config.trajectories is None:
         if config.subset.years:
             raise ConfigError("subset.years are years of a bin map; the project has none")
+        rescaled = [s.id for s in config.scenarios if s.method == "rescale"]
+        if rescaled:
+            raise ConfigError(
+                f"scenarios: {rescaled[0]} rescales costs that only a project with "
+                "trajectories holds by case"
+            )
     else:
         t = config.trajectories
         if min(t.chunk, t.batch) < 1 or t.elev_slices < 0:

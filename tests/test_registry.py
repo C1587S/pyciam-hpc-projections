@@ -105,11 +105,16 @@ def test_store_keys_share_what_is_the_same():
 def test_what_is_supported():
     for name in ("fulladapt", "glocal", "global"):
         assert NAMES["inequality"][name].unsupported() == []
-    assert NAMES["regional-scc"]["fixedadapt"].unsupported() == [
-        "income=own_2000_2014",
-        "method=rescale",
-    ]
-    assert NAMES["regional-scc"]["globaladapt"].unsupported() == []
+    for name in ("optimal", "fixedadapt", "globaladapt"):
+        assert NAMES["regional-scc"][name].unsupported() == []
+
+
+def test_a_rescaled_scenario_starts_from_the_one_of_local_income():
+    regional = NAMES["regional-scc"]
+    assert regional["fixedadapt"].base == regional["optimal"]
+    assert regional["fixedadapt"].refa_key == "income-local"
+    for name in ("optimal", "globaladapt"):
+        assert regional[name].base == regional[name]
 
 
 def test_names_file_is_strict(tmp_path):

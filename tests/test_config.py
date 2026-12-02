@@ -135,9 +135,11 @@ def test_unsupported_scenarios_are_refused():
     with pytest.raises(ConfigError, match="not a scenario name for inequality"):
         cfg.resolve("rcc", "inequality", scenarios=["globaladapt"])
     fixedadapt = "income-own_2000_2014.climate-local.method-rescale"
-    unsupported = "(income=own_2000_2014, method=rescale)"
-    with pytest.raises(ConfigError, match=re.escape(f"do not support {fixedadapt} {unsupported}")):
+    with pytest.raises(ConfigError, match=f"{fixedadapt} rescales costs that only a project"):
         cfg.resolve("rcc", "inequality", scenarios=[fixedadapt])
+    assert (
+        cfg.resolve("rcc", "regional-scc", scenarios=["fixedadapt"]).scenarios[0].id == fixedadapt
+    )
 
 
 def test_hash_ignores_site_and_scenarios():

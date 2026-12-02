@@ -187,7 +187,7 @@ class RunPaths:
         return self._existing(step, "slr") or self.stores / "slr" / f"climate-{climate}.zarr"
 
     def ir_store(self, scenario):
-        return self._ir_store(scenario.income_key)
+        return self._ir_store(scenario.base.income_key)
 
     def seg_store(self, scenario):
         return self._seg_store(scenario.refa_key)
@@ -203,7 +203,7 @@ class RunPaths:
     def adapted(self, scenario):
         """Stages 4 and 5 in one step: the costs of the cases the finals keep."""
         return (
-            self._existing(f"adapt:{scenario.id}", scenario.id)
+            self._existing(f"adapt:{scenario.base.id}", scenario.id)
             or self.stores / "runs" / scenario.id / "costs.zarr"
         )
 
@@ -267,7 +267,8 @@ class RunPaths:
 
         # the income stores the scenarios read, plus the ones their refA collapses
         # from (local income when shared)
-        for key in sorted({s.income_key for s in scenarios} | {s.refa_key for s in scenarios}):
+        incomes = {s.base.income_key for s in scenarios} | {s.refa_key for s in scenarios}
+        for key in sorted(incomes):
             reads = {"sliiders_ir": self.input("sliiders_ir")}
             if key.endswith("weights-national_pop_ssp2_iiasa_2010"):
                 reads["national_population"] = given("national_population")
@@ -318,15 +319,19 @@ class RunPaths:
 
     def _trajectory_steps(self, add, scenarios):
         """Stage 4 on, for a project whose trajectories a bin map selects."""
+        # a step computes the costs by case once, for every scenario that starts from them
+        passes = {}
         for s in scenarios:
+            passes.setdefault(s.base, []).append(s)
+        for base, variants in passes.items():
             reads = {
-                "ir": self.ir_store(s),
-                "slr": self.slr(s.climate),
-                "refa": self.refa(s),
+                "ir": self.ir_store(base),
+                "slr": self.slr(base.climate),
+                "refa": self.refa(base),
                 "surge_lookup": self.input("surge_lookup_seg_ir"),
                 "binmap": self.binmap,
             }
-            add(4, f"adapt:{s.id}", reads, {s.id: self.adapted(s)})
+            add(4, f"adapt:{base.id}", reads, {s.id: self.adapted(s) for s in variants})
 
     def step(self, name):
         """The step of the plan with this name."""

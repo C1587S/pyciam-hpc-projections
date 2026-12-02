@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from conftest import IAMS, SEG_IRS, SEGS, SSPS
+from conftest import IAMS, SEG_COUNTRY, SEG_IRS, SEGS, SSPS, write_v3
 
 from pyciam_hpc import config as cfg
 from pyciam_hpc import stages, trajectories
@@ -52,9 +52,11 @@ def get_refa(segs, econ_input_path, slr_input_path, params, **kwargs):
 
 def cost(case, costtype, region, name, year, ssp, iam):
     """A cost that is never whole in float32, with a least-cost case that moves from
-    cell to cell and never ties."""
+    cell to cell and never ties. The two storm costs, the last types, rank the cases
+    in another order than the rest, so rescaling them can change the choice."""
     cell = SEG_IRS.index(region) * 5 + sum(map(ord, name)) + SSPS.index(ssp) * 3 + IAMS.index(iam)
-    level = 1000.0 + ((case * 37 + cell * 11) % 101) * 10 + case / 7
+    rank = (case * 37 + cell * 11) % 101 if costtype < 4 else (case * 53 + cell * 29) % 97
+    level = 1000.0 + rank * 10 + case / 7
     return level * (costtype + 1) / 21 * (1 + (year - 2005) / 100) + 1 / 3
 
 
@@ -306,7 +308,7 @@ def test_a_task_decides_a_whole_segment_and_keeps_two_cases(staged, engine):
     assert len(runner.unfinished()) == 11
     finish(runner)
 
-    out = xr.open_zarr(runner.store, chunks=None)
+    out = xr.open_zarr(paths.adapted(paths.config.scenarios[0]), chunks=None)
     assert out.costs.dims == ("seg_ir", "case", "year", "scen_mc", "ssp", "iam")
     assert out.costs.dtype == "float32" and out.optimal_case.dtype == "uint8"
     assert out.costs.encoding["chunks"][0] == 1 and out.costs.encoding["chunks"][3] == 4
@@ -344,13 +346,112 @@ def test_a_subset_runs_its_segments_and_the_trajectories_of_its_years(staged, en
     paths = staged(subset=early(), overrides=["trajectories.chunk=4"])
     finish(step(paths, "refa"))
     step(paths, "sliiders").run()
-    out = xr.open_zarr(finish(step(paths, "adapt")).store, chunks=None)
+    finish(step(paths, "adapt"))
+    out = xr.open_zarr(paths.adapted(paths.config.scenarios[0]), chunks=None)
     assert list(out.seg_ir.values) == [SEG_IRS[0], SEG_IRS[3]]
     assert list(out.scen_mc.values) == ["ncc_ar6_3", "ncc_ar6_7", "ssp2_wf_1_7", "ssp5_wf_2_3"]
     costs, _ = expected(paths, [SEG_IRS[3]], pd.MultiIndex.from_tuples(TRAJECTORIES[::2][:1]))
     np.testing.assert_array_equal(
         out.costs.sel(seg_ir=[SEG_IRS[3]], scen_mc=["ncc_ar6_3"]).values, costs
     )
+
+
+def expected_rescaled(paths, regions, pairs):
+    """The same for storm costs as if rho had stayed at its 2000-2014 mean, as the runs
+    this reproduces worked it out from what they had stored in float32."""
+    from pyCIAM.constants import COSTTYPES
+
+    storm = [COSTTYPES.index(t) for t in ("stormCapital", "stormPopulation")]
+    rho = xr.open_zarr(paths.input("sliiders_ir"), chunks=None).rho.load()
+    years = list(paths.config.output.years)
+    at = [list(MODEL_YEARS).index(y) for y in years]
+    dfact = (1 / (1 + 0.02)) ** (MODEL_YEARS - 2005)
+    names = [f"{scenario}_{sample}" for scenario, sample in pairs]
+    shape = (len(names), len(SSPS), len(IAMS))
+    costs = np.zeros((len(regions), 2, len(years), *shape), "float32")
+    optimal = np.zeros(shape, "uint8")
+    for t, name in enumerate(names):
+        for s, ssp in enumerate(SSPS):
+            for i, iam in enumerate(IAMS):
+                npv = np.zeros(CASES, "float64")
+                totals = {}
+                for region in regions:
+                    mine = rho.sel(country=SEG_COUNTRY[SEG_IRS.index(region)], ssp=ssp, iam=iam)
+                    mean = float(mine.sel(year=slice(2000, 2014)).mean())
+                    ratio = (1 - mean) / (1 - mine.sel(year=MODEL_YEARS).values)
+                    for case in range(CASES):
+                        exact = np.array(
+                            [
+                                [cost(case, k, region, name, y, ssp, iam) for y in MODEL_YEARS]
+                                for k in range(len(COSTTYPES))
+                            ]
+                        )
+                        stored = exact.astype("float32")
+                        storms = stored[storm[0]] + stored[storm[1]]
+                        delta = 0.0
+                        for y in range(len(MODEL_YEARS)):
+                            delta += (float(storms[y]) * (ratio[y] - 1)) * dfact[y]
+                        npv[case] += float(np.float32((exact.sum(axis=0) * dfact).sum())) + delta
+                        total = np.zeros(len(MODEL_YEARS))
+                        for k in range(len(COSTTYPES)):
+                            total += stored[k] * ratio if k in storm else stored[k]
+                        totals[region, case] = total.astype("float32")
+                npv[0] -= 1
+                best = int(np.argmin(npv))
+                optimal[t, s, i] = best
+                for r, region in enumerate(regions):
+                    costs[r, 0, :, t, s, i] = totals[region, 0][at]
+                    costs[r, 1, :, t, s, i] = totals[region, best][at]
+    return costs, optimal
+
+
+def test_a_rescaled_scenario_is_written_by_the_task_of_the_one_it_starts_from(staged, engine):
+    paths = staged(["optimal", "fixedadapt"], overrides=["trajectories.chunk=9"])
+    optimal, fixed = paths.config.scenarios
+    # a rho that jumps in 2005, by country: its 2000-2014 mean is well below it from then
+    # on, so holding it there multiplies the storm costs several times
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None).load()
+    late = 0.95 - xr.DataArray(np.arange(4) / 50, dims="country")
+    source["rho"] = xr.where(source.year < 2005, 0.1, late) + 0 * source.rho
+    write_v3(source, paths.input("sliiders_ir"), mode="w")
+    assert fixed.method == "rescale" and fixed.base == optimal
+    names = [s.name for s in paths.plan()]
+    # one pass of the model, and no income store of its own for the rescaled scenario
+    assert names[-1] == f"adapt:{optimal.id}" and len([n for n in names if "adapt" in n]) == 1
+    assert [n for n in names if n.startswith("sliiders:")] == ["sliiders:income-local"]
+    adapt = paths.step(names[-1])
+    assert dict(adapt.writes) == {s.id: paths.adapted(s) for s in (fixed, optimal)}
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    runner = finish(step(paths, "adapt"))
+    assert len(runner.targets()) == 4 and len(runner.grid()) == 4
+
+    pairs = pd.MultiIndex.from_tuples(TRAJECTORIES)
+    plain = xr.open_zarr(paths.adapted(optimal), chunks=None)
+    rescaled = xr.open_zarr(paths.adapted(fixed), chunks=None)
+    moved = 0
+    for seg in UNIQUE_SEGS:
+        regions = [r for r, s in zip(SEG_IRS, SEGS, strict=True) if s == seg]
+        costs, case = expected(paths, regions, pairs)
+        np.testing.assert_array_equal(plain.costs.sel(seg_ir=regions).values, costs)
+        costs, other = expected_rescaled(paths, regions, pairs)
+        np.testing.assert_array_equal(rescaled.costs.sel(seg_ir=regions).values, costs)
+        np.testing.assert_array_equal(rescaled.optimal_case.sel(seg_ir=regions[0]).values, other)
+        moved += int((case != other).sum())
+    # costs without adaptation are rescaled too, and some segments change their case
+    assert (rescaled.costs.sel(case="noAdaptation") != plain.costs.sel(case="noAdaptation")).any()
+    assert moved > 0
+
+
+def test_a_rescaled_scenario_alone_still_takes_one_pass(staged, engine):
+    paths = staged(["fixedadapt"], overrides=["trajectories.chunk=9"])
+    (fixed,) = paths.config.scenarios
+    assert [s.name for s in paths.plan()][-1] == f"adapt:{fixed.base.id}"
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    runner = finish(step(paths, "adapt"))
+    assert list(runner.stores) == [fixed] and paths.adapted(fixed).exists()
+    assert not paths.adapted(fixed.base).exists()
 
 
 def test_a_segment_without_refa_is_refused(staged, engine, capsys):

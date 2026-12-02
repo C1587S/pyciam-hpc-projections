@@ -29,7 +29,7 @@ A scenario is one value per axis, written as an id with defaults left out: `inco
 | refa | shared (default, from local income), own |
 | method | full (default), rescale (storm costs rescaled afterwards; only with own_2000_2014) |
 
-`config/scenarios.toml` names the scenarios of earlier runs, per project. Runs take local and global income and climate, either weights, a shared or an own refA and the full method, and refuse any other scenario before anything starts. The national weights are the 2010 population of SSP2 by IIASA in `inputs.national_population`, summed from impact regions to countries.
+`config/scenarios.toml` names the scenarios of earlier runs, per project. A scenario with `method = rescale` runs in a project with trajectories only: it starts from the costs by case of the scenario with local income, which the task that computes them still holds. The national weights are the 2010 population of SSP2 by IIASA in `inputs.national_population`, summed from impact regions to countries.
 
 ## Dollars and VSL
 

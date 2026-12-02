@@ -5,6 +5,9 @@ Every case's costs in every model year are too many to store, and the least-cost
 that of a whole segment, summed over its regions. So a task takes a whole segment and a
 chunk of trajectories, holds the cases while it decides, and writes the costs without
 adaptation and of the least-cost case, summed over cost types.
+
+While it holds them, a task also writes the scenarios that start from the same costs by
+case: each multiplies some cost types by a factor of its own and decides again.
 """
 
 from functools import cached_property
@@ -12,7 +15,7 @@ from functools import cached_property
 import numpy as np
 import xarray as xr
 
-from pyciam_hpc import probe, stages, trajectories, zarrio
+from pyciam_hpc import probe, registry, stages, trajectories, zarrio
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.tasks import TaskGrid
 
@@ -24,14 +27,59 @@ EPS = 1
 # a task keeps the inputs of this many regions between its batches; a longer segment
 # reads them again for each batch
 KEPT_INPUTS = 32
+STORM = ("stormCapital", "stormPopulation")
+RHO_YEARS = slice(2000, 2014)
+
+
+class AsComputed:
+    """The costs as pyCIAM computed them, read the way its own runs read them back:
+    costs and NPV in float32, the cost types added one after another."""
+
+    def totals(self, costs, npv, region):
+        total = costs[:, 0].copy()
+        for k in range(1, costs.shape[1]):
+            total += costs[:, k]
+        return total, npv
+
+    def least_cost(self, npv):
+        """From the NPV of a segment's regions, (region, case, ...): added over the
+        regions, with no adaptation taking a tie."""
+        total = npv.sum(axis=0, dtype="float64").astype("float32")
+        total[0] -= np.float32(EPS)
+        return total.argmin(axis=0)
+
+
+class Rescaled:
+    """Some cost types times a factor of the region, year, SSP and IAM, and the case
+    decided again: the float32 costs and NPV are taken up in float64 from there."""
+
+    def __init__(self, types, factor, discount):
+        # positions among the cost types; factor(region) by (year, ssp, iam); by year
+        self.types, self.factor, self.discount = types, factor, discount
+
+    def totals(self, costs, npv, region):
+        factor = self.factor(region)[None, :, None]
+        part = costs[:, self.types[0]].copy()
+        for k in self.types[1:]:
+            part += costs[:, k]
+        discount = self.discount[None, :, None, None, None]
+        npv = npv + ((part * (factor - 1)) * discount).sum(axis=1)
+        total = np.zeros(part.shape, "float64")
+        for k in range(costs.shape[1]):
+            total += costs[:, k] * factor if k in self.types else costs[:, k]
+        return total.astype("float32"), npv
+
+    def least_cost(self, npv):
+        total = npv.sum(axis=0)
+        total[0] -= EPS
+        return total.argmin(axis=0)
 
 
 class Adapt(stages.TaskStep):
     def __init__(self, config, paths, step):
         super().__init__(config, paths, step)
         self.seg_var, self.mc_dim = config.grid.seg_var, config.grid.mc_dim
-        (self.scenario,) = [s for s in config.scenarios if step.key == s.id]
-        self.store = step.writes[self.scenario.id]
+        self.stores = {registry.from_id(name): store for name, store in step.writes.items()}
 
     @cached_property
     def econ(self):
@@ -91,7 +139,7 @@ class Adapt(stages.TaskStep):
             scenario=("scen_mc", zarrio.strings(self.trajectories.get_level_values("scenario"))),
             **{self.mc_dim: ("scen_mc", self.trajectories.get_level_values(self.mc_dim).values)},
         )
-        return {self.store: ds}
+        return dict.fromkeys(self.stores.values(), ds)
 
     def grid(self):
         regions, _, starts = self.layout
@@ -100,7 +148,35 @@ class Adapt(stages.TaskStep):
         return TaskGrid(sizes, self._chunks(), tasks, column=self.seg_var)
 
     def targets(self):
-        return [stages.Target(self.store, name) for name in ("costs", "optimal_case")]
+        return [
+            stages.Target(store, name)
+            for store in self.stores.values()
+            for name in ("costs", "optimal_case")
+        ]
+
+    def _variant(self, scenario, discount):
+        """How a scenario of the step reads the costs by case."""
+        from pyCIAM.constants import COSTTYPES
+
+        if scenario.method != "rescale":
+            return AsComputed()
+        # storm costs as if each country's rho had stayed at its 2000-2014 mean
+        rho = self.econ.rho.sel(year=slice(RHO_YEARS.start, None)).load()
+        country = self.econ.seg_country.load()
+        years = self.model_years
+
+        def factor(region):
+            mine = rho.sel(country=country.sel({self.seg_var: region}).item())
+            ratio = (1 - mine.sel(year=RHO_YEARS).mean("year")) / (1 - mine.sel(year=years))
+            return ratio.transpose("year", "ssp", "iam").values
+
+        return Rescaled([COSTTYPES.index(t) for t in STORM], factor, discount)
+
+    @cached_property
+    def model_years(self):
+        params = self.config.params
+        last = int(self.econ.year.max())
+        return np.arange(params["model_start"], last + 1)
 
     def _check_refa(self, segment):
         """Refuse a segment whose refA is not written: it would read as no adaptation."""
@@ -158,29 +234,15 @@ class Adapt(stages.TaskStep):
         )
         npv = (costs.sum("costtype") * inputs.dfact).sel(year=slice(inputs.npv_start, None))
         npv = npv.sum("year").sel(case=SOLVCASES)
-        costs = costs.sel(case=SOLVCASES, costtype=COSTTYPES, year=self.years)
+        costs = costs.sel(case=SOLVCASES, costtype=COSTTYPES)
+        if list(costs.year.values) != list(self.model_years):
+            raise stages.StepError("pyCIAM's years are not the model years of the IR store")
         order = ("scen_mc", "ssp", "iam")
         costs = costs.squeeze("seg", drop=True).transpose("case", "costtype", "year", *order)
         npv = npv.squeeze("seg", drop=True).transpose("case", *order)
         if costs.isnull().any() or npv.isnull().any():
             raise stages.StepError("pyCIAM gave null costs")
         return costs.values.astype("float32"), npv.values.astype("float32")
-
-    @staticmethod
-    def totals(costs):
-        """Costs summed over cost types in float32, one type after another."""
-        total = costs[:, 0].copy()
-        for k in range(1, costs.shape[1]):
-            total += costs[:, k]
-        return total
-
-    @staticmethod
-    def least_cost(npv):
-        """The least-cost case of a segment from the NPV of its regions, (region, case,
-        ...): summed over the regions, with no adaptation taking a tie."""
-        total = npv.sum(axis=0, dtype="float64").astype("float32")
-        total[0] -= np.float32(EPS)
-        return total.argmin(axis=0)
 
     def run(self, task):
         from pyCIAM.constants import SOLVCASES
@@ -194,37 +256,49 @@ class Adapt(stages.TaskStep):
         self._check_refa(segs[span][0])
         keep = len(mine) <= KEPT_INPUTS
         loaded = {region: self._inputs(region, pairs) for region in mine} if keep else {}
+        first = loaded[mine[0]] if keep else self._inputs(mine[0], pairs)
+        discount = first[0].dfact.sel(year=self.model_years).values
+        variants = {s: self._variant(s, discount) for s in self.stores}
+        kept = np.flatnonzero(np.isin(self.model_years, self.years))
+        if len(kept) != len(self.years):
+            raise ConfigError("output.years has years the model does not run")
         size = self.config.trajectories.batch
         shape = (len(pairs), self.econ.sizes["ssp"], self.econ.sizes["iam"])
-        costs = np.empty((len(mine), 2, len(self.years), *shape), "float32")
-        optimal = np.empty(shape, "uint8")
+        costs = {s: np.empty((len(mine), 2, len(kept), *shape), "float32") for s in variants}
+        optimal = {s: np.empty(shape, "uint8") for s in variants}
         for start in range(0, len(pairs), size):
             batch = slice(start, min(start + size, len(pairs)))
             parts = [
                 self._costs(loaded.get(region) or self._inputs(region, pairs), batch)
                 for region in mine
             ]
-            totals = [self.totals(by_type) for by_type, _ in parts]
-            best = self.least_cost(np.stack([npv for _, npv in parts]))
-            optimal[batch] = best
-            for i, total in enumerate(totals):
-                costs[i, 0, :, batch] = total[0]
-                costs[i, 1, :, batch] = np.take_along_axis(total, best[None, None], axis=0)[0]
+            for scenario, variant in variants.items():
+                read = [
+                    variant.totals(by_type, npv, region)
+                    for region, (by_type, npv) in zip(mine, parts, strict=True)
+                ]
+                best = variant.least_cost(np.stack([npv for _, npv in read]))
+                optimal[scenario][batch] = best
+                for i, (total, _) in enumerate(read):
+                    chosen = np.take_along_axis(total, best[None, None], axis=0)[0]
+                    costs[scenario][i, 0, :, batch] = total[0][kept]
+                    costs[scenario][i, 1, :, batch] = chosen[kept]
         dims = (self.seg_var, "case", "year", "scen_mc", "ssp", "iam")
-        block = xr.Dataset(
-            {
-                "costs": (dims, costs),
-                "optimal_case": (
-                    (self.seg_var, "scen_mc", "ssp", "iam"),
-                    np.broadcast_to(optimal, (len(mine), *shape)),
-                ),
-            },
-            coords={
-                self.seg_var: mine,
-                "case": [NO_ADAPTATION, "optimalfixed"],
-                "year": self.years,
-                "scen_mc": trajectories.names(pairs),
-                **{d: self.econ[d].values for d in ("ssp", "iam")},
-            },
-        )
-        zarrio.write_region(block, self.store)
+        for scenario, store in self.stores.items():
+            block = xr.Dataset(
+                {
+                    "costs": (dims, costs[scenario]),
+                    "optimal_case": (
+                        (self.seg_var, "scen_mc", "ssp", "iam"),
+                        np.broadcast_to(optimal[scenario], (len(mine), *shape)),
+                    ),
+                },
+                coords={
+                    self.seg_var: mine,
+                    "case": [NO_ADAPTATION, "optimalfixed"],
+                    "year": self.years,
+                    "scen_mc": trajectories.names(pairs),
+                    **{d: self.econ[d].values for d in ("ssp", "iam")},
+                },
+            )
+            zarrio.write_region(block, store)
