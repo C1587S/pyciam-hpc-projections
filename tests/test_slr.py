@@ -172,3 +172,124 @@ def test_a_step_runs_with_the_engines_of_its_stage_only(run, regional):
     calc = paths.step(f"calc:{paths.config.scenarios[0].id}")
     with pytest.raises(cfg.ConfigError, match="do not produce it with the regional-scc engine"):
         stages.load(other.config, other, calc)
+
+
+SITES = [("10_5", 10, 5), ("11_5", 11, 5), ("12_-3", 12, -3)]
+NO_VLM_YEARS = [2010, 2020, 2030, 2040, 2050]
+
+
+@pytest.fixture
+def still(regional, monkeypatch):
+    """Regional run paths with a sea level store of three sites, as stage 1's first step
+    leaves it, and a store of sea level without land motion on a grid."""
+    monkeypatch.setattr(slr, "LAND_MOTION_CHUNK", 2)
+    paths = regional()
+    rng = np.random.default_rng(5)
+    sea = xr.Dataset(
+        {
+            "lsl_msl05": (
+                ("site_id", "sample", "year", "scenario"),
+                rng.integers(-500, 3000, (len(SITES), 4, len(DECADES), 3)).astype("int16"),
+                {"units": "mm"},
+            )
+        },
+        coords={
+            "site_id": [name for name, _, _ in SITES],
+            "lon": ("site_id", [lon for _, lon, _ in SITES]),
+            "lat": ("site_id", [lat for _, _, lat in SITES]),
+            "sample": np.arange(4, dtype="int16"),
+            "year": np.array(DECADES, dtype="int16"),
+            "scenario": ["ssp126_wf_2f", "ssp245_wf_2f", "ssp585_wf_2f"],
+        },
+    )
+    sea.to_zarr(paths.slr("local"), zarr_format=2, encoding={"lsl_msl05": {"chunks": (2, 4, 3, 3)}})
+    lons, lats = np.arange(9.0, 14.0), np.arange(-4.0, 7.0)
+    shape = (4, len(NO_VLM_YEARS), len(lons), len(lats))
+    no_vlm = xr.Dataset(
+        {
+            "sea_level_change": (
+                ("samples", "years", "lon", "lat"),
+                (rng.integers(-4000, 12000, shape) / 4).astype("float32"),
+            )
+        },
+        coords={"samples": np.arange(4), "years": NO_VLM_YEARS, "lon": lons, "lat": lats},
+    )
+    no_vlm.to_zarr(paths.input("slr_no_vlm"), zarr_format=2)
+    return paths
+
+
+def land_motion(paths):
+    step = stages.load(paths.config, paths, paths.step("slr-ncc"))
+    step.prepare()
+    stages.run_tasks(step, step.unfinished(), log=lambda line: None)
+    return step
+
+
+def test_the_plan_adds_the_sea_level_without_climate_change(regional):
+    paths = regional()
+    step = paths.step("slr-ncc")
+    assert step.stage == 1 and dict(step.writes) == {"slr": paths.slr("local")}
+    assert dict(step.reads) == {"slr": paths.slr("local"), "no_vlm": paths.input("slr_no_vlm")}
+    names = [s.name for s in paths.plan()]
+    assert names.index("slr") < names.index("slr-ncc") < names.index("refa:income-local")
+    # a store that is given whole has it already
+    given = regional(existing=["slr=/somewhere/sea.zarr"])
+    assert "slr-ncc" not in [s.name for s in given.plan()]
+
+
+def test_without_climate_change_is_one_scenario_less_the_one_without_land_motion(still):
+    paths = still
+    before = xr.open_zarr(paths.slr("local"), chunks=None).load()
+    assert "lsl_ncc_msl05" not in before
+    step = stages.load(paths.config, paths, paths.step("slr-ncc"))
+    assert list(step.templates()) and len(step.grid()) == 2
+    step.prepare()
+    assert not step.templates() and len(step.unfinished()) == 2
+    stages.run_tasks(step, step.shard(1, 2), log=lambda line: None)
+    assert [t.index for t in step.unfinished()] == [(0,)]
+    land_motion(paths)
+    after = xr.open_zarr(paths.slr("local"), chunks=None).load()
+    moved = after.lsl_ncc_msl05
+    assert moved.dims == ("site_id", "sample", "year") and moved.dtype == "int16"
+    assert moved.attrs["units"] == "mm" and moved.encoding["chunks"][0] == 2
+    # the first step's variable is as it was
+    xr.testing.assert_identical(after.lsl_msl05, before.lsl_msl05)
+    no_vlm = xr.open_zarr(paths.input("slr_no_vlm"), chunks=None).sea_level_change
+    for name, lon, lat in SITES:
+        still_sea = no_vlm.sel(lon=lon, lat=lat, years=DECADES).transpose("samples", "years").values
+        total = before.lsl_msl05.sel(site_id=name, scenario="ssp245_wf_2f").values
+        # each in whole millimetres towards zero before the difference
+        np.testing.assert_array_equal(moved.sel(site_id=name).values, total - np.trunc(still_sea))
+    assert (no_vlm.values != np.trunc(no_vlm.values)).any()
+
+
+def test_a_site_off_the_grid_without_land_motion_is_refused(still, capsys):
+    paths = still
+    no_vlm = xr.open_zarr(paths.input("slr_no_vlm"), chunks=None).load()
+    no_vlm.sel(lat=[y for y in no_vlm.lat.values if y != -3]).to_zarr(
+        paths.input("slr_no_vlm"), zarr_format=2, mode="w"
+    )
+    with pytest.raises(stages.StepError):
+        land_motion(paths)
+    assert "has no site 12, -3" in capsys.readouterr().err
+
+
+def test_nulls_without_land_motion_are_refused(still, capsys):
+    paths = still
+    no_vlm = xr.open_zarr(paths.input("slr_no_vlm"), chunks=None).load()
+    no_vlm.sea_level_change.loc[{"lon": 11, "lat": 5, "samples": 2, "years": 2030}] = np.nan
+    no_vlm.to_zarr(paths.input("slr_no_vlm"), zarr_format=2, mode="w")
+    with pytest.raises(stages.StepError):
+        land_motion(paths)
+    assert "nulls without land motion at 11, 5" in capsys.readouterr().err
+
+
+def test_a_store_is_whole_when_every_chunk_is_written(still):
+    paths = still
+    stages.whole(paths.slr("local"), "lsl_msl05")
+    with pytest.raises(stages.StepError, match="has no lsl_ncc_msl05"):
+        stages.whole(paths.slr("local"), "lsl_msl05", "lsl_ncc_msl05")
+    step = stages.load(paths.config, paths, paths.step("slr-ncc"))
+    step.prepare()
+    with pytest.raises(stages.StepError, match="2 chunks of lsl_ncc_msl05 are not written"):
+        stages.whole(paths.slr("local"), "lsl_msl05", "lsl_ncc_msl05")

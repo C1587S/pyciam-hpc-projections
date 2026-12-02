@@ -9,9 +9,11 @@ seg_var = "seg_ir"
 agg_var = "impact_region"
 mc_dim = "sample"
 
-# pyCIAM names the scenario without climate change ncc_<name>
+# pyCIAM names the scenario without climate change ncc_<name>. That scenario is
+# no_vlm_scenario less the store without land motion, which repeats it.
 [slr]
 name = "ar6"
+no_vlm_scenario = "ssp245_wf_2f"
 
 [chunks]
 seg = 1
@@ -77,6 +79,8 @@ region_names = "{cil}/gcp/inequality/coastal/impact_regions_v0.1.parquet"
 # chunk files of the sites nearest to its segments, so a copy needs only those, for as
 # long as stage 1 runs.
 slr_samples = "{work}/inputs/all-workflows-all-ssps-v0.1.zarr"
+# the samples of workflow 2f under SSP2-4.5 without land motion, on the same grid
+slr_no_vlm = "{work}/inputs/no-vlm-wf_2f-ssp245.zarr"
 
 # Results that exist already and are used as they are; the step that writes each does
 # not run. Keys are step names, as `pyciam-hpc plan` prints them.

@@ -76,7 +76,8 @@ def _work(runner, shards):
     if isinstance(runner, stages.StoreStep):
         return None if runner.done() else Work(step, 1, 1)
     grid = runner.grid()
-    stores = not all(Path(path).exists() for path in step.writes.values())
+    # what the step lays out before its tasks: its stores, or its part of another step's
+    stores = not all(Path(path).exists() for path in (*step.writes.values(), *runner.templates()))
     left = grid.tasks() if stores else runner.unfinished()
     if not left:
         return None

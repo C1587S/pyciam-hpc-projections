@@ -135,7 +135,9 @@ def staged(regional):
             if not paths.seg_store(scenario).exists():
                 seg.to_zarr(paths.seg_store(scenario), zarr_format=2)
         if not paths.slr("local").exists():
-            xr.Dataset({"lsl_msl05": ("site_id", [0])}).to_zarr(paths.slr("local"), zarr_format=2)
+            # not the fill value, which zarr would leave unwritten
+            sea = xr.Dataset({name: ("site_id", [1]) for name in ("lsl_msl05", "lsl_ncc_msl05")})
+            sea.to_zarr(paths.slr("local"), zarr_format=2)
         if not paths.binmap.exists():
             binmap = xr.Dataset(
                 {
@@ -238,6 +240,7 @@ def test_the_plan_of_a_project_with_trajectories(staged):
     names = [(s.stage, s.name) for s in paths.plan()]
     assert names == [
         (1, "slr"),
+        (1, "slr-ncc"),
         (1, "binmap"),
         (2, "sliiders:income-local"),
         (2, "sliiders-seg:income-local"),
@@ -738,3 +741,13 @@ def test_a_region_without_a_name_is_refused(peopled, engine):
     names.to_parquet(paths.input("region_names"))
     with pytest.raises(stages.StepError, match="has no region 2"):
         step(paths, "percapita").templates()
+
+
+def test_the_model_waits_for_a_whole_sea_level_store(staged, engine, capsys):
+    paths = staged()
+    xr.Dataset({"lsl_msl05": ("site_id", [1])}).to_zarr(paths.slr("local"), zarr_format=2, mode="w")
+    runner = step(paths, "refa")
+    runner.prepare()
+    with pytest.raises(stages.StepError):
+        stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    assert "has no lsl_ncc_msl05" in capsys.readouterr().err

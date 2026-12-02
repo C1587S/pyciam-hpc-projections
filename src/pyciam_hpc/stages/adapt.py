@@ -17,6 +17,7 @@ import xarray as xr
 
 from pyciam_hpc import probe, registry, stages, trajectories, zarrio
 from pyciam_hpc.config import ConfigError
+from pyciam_hpc.stages.slr import LAND_MOTION, SEA_LEVEL
 from pyciam_hpc.tasks import TaskGrid
 
 ENGINES = ("regional-scc",)
@@ -226,6 +227,12 @@ class Adapt(stages.TaskStep):
         if probe.absent(probe.read_array(refa, "refA"), {"seg": slice(i, i + 1)}):
             raise stages.StepError(f"refA is not written for {segment}")
 
+    @cached_property
+    def sea_level(self):
+        """The SLR store, once both its variables are whole."""
+        stages.whole(self.step.reads["slr"], SEA_LEVEL, LAND_MOTION)
+        return self.step.reads["slr"]
+
     def _inputs(self, region, pairs):
         """What pyCIAM computes one region from, for the trajectories of a task: the
         steps of its calc_all_cases, up to the costs."""
@@ -233,7 +240,7 @@ class Adapt(stages.TaskStep):
 
         inputs, sea, surge = load_ciam_inputs(
             str(self.step.reads["ir"]),
-            [str(self.step.reads["slr"])],
+            [str(self.sea_level)],
             stages.params(self.config),
             selectors={self.seg_var: [region]},
             slr_names=[self.config.slr.name],

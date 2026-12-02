@@ -28,6 +28,7 @@ FINAL_VIEWS = ("gadmid", "gadmid_coastal")
 # one for each of its scenarios, under the scenario's id.
 STEP_WRITES = {
     "slr": ("slr",),
+    "slr-ncc": ("slr",),
     "binmap": ("binmap",),
     "sliiders": ("ir",),
     "sliiders-seg": ("seg",),
@@ -289,6 +290,10 @@ class RunPaths:
         if "slr_samples" in self.config.inputs:
             reads = {"samples": self.input("slr_samples"), "sliiders_ir": given("sliiders_ir")}
         add(1, "slr", reads, {"slr": self.slr("local")})
+        if reads and "slr" not in self.existing:
+            # the same store gets the sea level without climate change
+            reads = {"slr": self.slr("local"), "no_vlm": given("slr_no_vlm")}
+            add(1, "slr-ncc", reads, {"slr": self.slr("local")})
         if self.config.trajectories:
             add(1, "binmap", {}, {"binmap": self.binmap})
         if any(s.climate == "global" for s in scenarios):

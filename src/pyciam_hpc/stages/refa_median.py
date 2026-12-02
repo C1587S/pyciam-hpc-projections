@@ -9,6 +9,7 @@ import xarray as xr
 
 from pyciam_hpc import stages, zarrio
 from pyciam_hpc.config import ConfigError
+from pyciam_hpc.stages.slr import LAND_MOTION, SEA_LEVEL
 from pyciam_hpc.tasks import TaskGrid
 
 ENGINES = ("regional-scc",)
@@ -46,6 +47,12 @@ class MedianRefa(stages.TaskStep):
     def targets(self):
         return [stages.Target(self.store, "refA"), stages.Target(self.store, "case")]
 
+    @cached_property
+    def sea_level(self):
+        """The SLR store, once both its variables are whole."""
+        stages.whole(self.step.reads["slr"], SEA_LEVEL, LAND_MOTION)
+        return self.step.reads["slr"]
+
     def run(self, task):
         from pyCIAM.run import get_refA
 
@@ -53,7 +60,7 @@ class MedianRefa(stages.TaskStep):
         refa = get_refA(
             list(segs),
             econ_input_path=str(self.step.reads["seg"]),
-            slr_input_path=str(self.step.reads["slr"]),
+            slr_input_path=str(self.sea_level),
             params=stages.params(self.config),
             surge_input_path=str(self.step.reads["surge_lookup"]),
             mc_dim=self.config.grid.mc_dim,

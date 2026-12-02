@@ -104,7 +104,12 @@ class Grid:
 
 @dataclass(frozen=True)
 class SLR:
+    """name is what pyCIAM calls the SLR store. no_vlm_scenario is the scenario of that
+    store that a store of sea level without land motion repeats: their difference is the
+    sea level without climate change."""
+
     name: str
+    no_vlm_scenario: str = dataclasses.field(default="", metadata=LATER)
 
 
 @dataclass(frozen=True)

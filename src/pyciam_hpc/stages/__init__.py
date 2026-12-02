@@ -192,6 +192,17 @@ def with_another(values, others, what):
     return np.array([values[0], rest[0]])
 
 
+def whole(store, *names):
+    """Refuse a store with a chunk of these arrays missing: read, it would pass for the
+    fill value."""
+    for name in names:
+        if not (Path(store) / name).exists():
+            raise StepError(f"{store} has no {name}")
+        missing = probe.probe(store, name).missing
+        if missing:
+            raise StepError(f"{store}: {len(missing)} chunks of {name} are not written")
+
+
 def params(config):
     """pyCIAM's parameters as the series its functions take."""
     return pd.Series(dict(config.params))
@@ -226,6 +237,7 @@ def load(config, paths, step):
 
     kinds = {
         "slr": (slr.SiteSeaLevel,),
+        "slr-ncc": (slr.NoClimateChange,),
         "sliiders": (inputs.IRStore,),
         "sliiders-seg": (inputs.SegStore,),
         "refa": (refa.Refa, refa_median.MedianRefa),

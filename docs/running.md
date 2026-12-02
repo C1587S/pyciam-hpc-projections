@@ -15,7 +15,7 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 
 | stage | step | writes |
 |---|---|---|
-| 1 | `slr`, `slr:climate-global` | the SLR stores |
+| 1 | `slr`, `slr-ncc`, `slr:climate-global` | the SLR stores |
 | 1 | `binmap` | the GMSL bin map that selects a run's trajectories, an existing result |
 | 2 | `sliiders:<income>` | the input store with the exposure renamed and, for global income, one rho |
 | 2 | `sliiders-seg:<refa>` | that store collapsed to segments |
@@ -26,7 +26,7 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 | 6 | `aggregate:<scenario id>` | the output cases by impact region, with the gadmid views; with the regional-scc engine, the regions a run covers in full, without views |
 | 7 | `percapita:<scenario id>`, `combine` | per-capita damages by GMSL bin, and the run's scenarios in one store |
 
-Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. The inequality project gives its SLR stores as existing results.
+Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. `slr-ncc` then adds to the same store the sea level without climate change, which moves with the land alone: the scenario `slr.no_vlm_scenario` less `inputs.slr_no_vlm`, the same scenario computed without land motion, each in whole millimetres. Stages 3 and 4 wait for both variables to be whole. The inequality project gives its SLR stores as existing results.
 
 A step runs with the engines its stage calls: stage 1 with `regional-scc`, stages 2, 3 and 6 with both, `calc` and `optimize` with `inequality`, `adapt` with `regional-scc`. Stage 2 renames the exposure for the inequality engine only; the other reads it under any year.
 
