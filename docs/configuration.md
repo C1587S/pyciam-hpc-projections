@@ -4,6 +4,7 @@
 uv run pyciam-hpc plan --site local --project inequality --subset smoke --scenarios fulladapt
 uv run pyciam-hpc resolve --site rcc --project inequality --set dollars.output_year=2025
 uv run pyciam-hpc plan --site rcc --project inequality --existing refa:income-local=/path/refa.zarr
+uv run pyciam-hpc plan --site rcc --project regional-scc --subset smoke-scc --scenarios optimal fixedadapt
 ```
 
 ## Layers

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stage 6 with the regional-scc engine: the regions a run covers in full, their seg_ir added one after another.
 - Stage 7: per-capita damages by GMSL bin, and `combine`, the scenarios of a run along `adapt_type`.
 - `slr-ncc`: the sea level without climate change, added to the SLR store stage 1 builds.
+- Subset `smoke-scc`: two segments that cover an impact region, with the trajectories of two years.
 
 ## [0.1.0] - 2026-12-01
 

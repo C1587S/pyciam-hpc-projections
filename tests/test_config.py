@@ -212,3 +212,11 @@ def test_later_options_leave_earlier_hashes_alone(tmp_path):
 def test_bad_trajectories(override):
     with pytest.raises(ConfigError, match="trajectories: chunk and batch must be positive"):
         cfg.resolve("rcc", "regional-scc", overrides=[override])
+
+
+def test_the_smoke_subset_of_a_project_with_trajectories():
+    c = cfg.resolve("rcc", "regional-scc", "smoke-scc")
+    assert c.subset.years == (2020, 2099) and len(c.subset.segments) == 2
+    assert c.hash != cfg.resolve("rcc", "regional-scc").hash
+    with pytest.raises(ConfigError, match=r"subset\.years are years of a bin map"):
+        cfg.resolve("rcc", "inequality", "smoke-scc")
