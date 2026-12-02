@@ -4,7 +4,7 @@ three, one chunk file per scenario with every workflow in it."""
 import numpy as np
 import pytest
 import xarray as xr
-from conftest import OVERRIDES, SEGS
+from conftest import SEGS
 
 from pyciam_hpc import config as cfg
 from pyciam_hpc import stages
@@ -45,16 +45,12 @@ def samples(rng):
 
 
 @pytest.fixture
-def regional(run, monkeypatch):
-    """Run paths of the regional-scc project over the fixture's stores, with a store of
-    samples, and tasks of two chunks of two sites."""
+def sampled(regional, monkeypatch):
+    """The regional-scc run paths, with a store of samples and tasks of two chunks of two
+    sites."""
     monkeypatch.setattr(slr, "SITE_CHUNK", 2)
     monkeypatch.setattr(slr, "TASK_SITES", 4)
-
-    def make(**kwargs):
-        config = cfg.resolve("test", "regional-scc", overrides=OVERRIDES, **kwargs)
-        return RunPaths(config, "r1")
-
+    make = regional
     paths = make()
     raw = samples(np.random.default_rng(1))
     chunks = {"sea_level_change": {"chunks": (3, 4, len(DECADES), 1, len(WORKFLOWS))}}
@@ -92,8 +88,8 @@ def test_the_plan_reads_the_store_of_samples():
     assert step.reads["samples"].name == "all-workflows-all-ssps-v0.1.zarr"
 
 
-def test_stage_1_keeps_the_site_nearest_to_each_segment(regional):
-    paths = regional()
+def test_stage_1_keeps_the_site_nearest_to_each_segment(sampled):
+    paths = sampled()
     positions = nearest(paths)
     assert 2 < len(positions) <= len(SEGS)
     step = build(paths)
@@ -118,8 +114,8 @@ def test_stage_1_keeps_the_site_nearest_to_each_segment(regional):
     assert (raw.sea_level_change.values != np.trunc(raw.sea_level_change.values)).any()
 
 
-def test_a_subset_keeps_the_sites_of_its_segments(regional):
-    paths = regional(subset="pair")
+def test_a_subset_keeps_the_sites_of_its_segments(sampled):
+    paths = sampled(subset="pair")
     out = xr.open_zarr(build(paths).store, chunks=None)
     raw = xr.open_zarr(paths.input("slr_samples"), chunks=None)
     positions = nearest(paths, paths.config.subset.segments)
@@ -128,8 +124,8 @@ def test_a_subset_keeps_the_sites_of_its_segments(regional):
     assert out.sizes["sample"] == raw.sizes["sample"]
 
 
-def test_a_task_names_the_chunk_files_of_its_sites(regional):
-    paths = regional()
+def test_a_task_names_the_chunk_files_of_its_sites(sampled):
+    paths = sampled()
     step = stages.load(paths.config, paths, paths.step("slr"))
     task = step.grid().task((0,))
     blocks = sorted({int(p) // 3 for p in nearest(paths)[:4]})
@@ -138,8 +134,8 @@ def test_a_task_names_the_chunk_files_of_its_sites(regional):
     assert all(f.is_file() for f in step.chunk_files(task))
 
 
-def test_a_site_whose_chunk_file_is_absent_is_refused(regional, capsys):
-    paths = regional()
+def test_a_site_whose_chunk_file_is_absent_is_refused(sampled, capsys):
+    paths = sampled()
     step = stages.load(paths.config, paths, paths.step("slr"))
     step.prepare()
     step.chunk_files(step.grid().task((0,)))[0].unlink()
@@ -150,8 +146,8 @@ def test_a_site_whose_chunk_file_is_absent_is_refused(regional, capsys):
     assert [t.index for t in step.unfinished()] == [(0,)]
 
 
-def test_nulls_are_refused_only_where_they_are_kept(regional, capsys):
-    paths = regional()
+def test_nulls_are_refused_only_where_they_are_kept(sampled, capsys):
+    paths = sampled()
     raw = xr.open_zarr(paths.input("slr_samples"), chunks=None).load()
     site = int(nearest(paths)[0])
     # ssp2 of wf_2 is left out, so a null there is never read into the store
@@ -169,11 +165,10 @@ def test_nulls_are_refused_only_where_they_are_kept(regional, capsys):
     assert "nulls in the sample store" in capsys.readouterr().err
 
 
-def test_stage_1_runs_with_its_engine_only(run):
-    paths = run()
-    samples_step = RunPaths(cfg.resolve("test", "regional-scc"), "r1").step("slr")
+def test_a_step_runs_with_the_engines_of_its_stage_only(run, regional):
+    paths, other = run(), regional()
     with pytest.raises(cfg.ConfigError, match="do not produce it with the inequality engine"):
-        stages.load(paths.config, paths, samples_step)
-    regional = RunPaths(cfg.resolve("test", "regional-scc"), "r1")
+        stages.load(paths.config, paths, other.step("slr"))
+    calc = paths.step(f"calc:{paths.config.scenarios[0].id}")
     with pytest.raises(cfg.ConfigError, match="do not produce it with the regional-scc engine"):
-        stages.load(regional.config, regional, regional.step("sliiders:income-local"))
+        stages.load(other.config, other, calc)

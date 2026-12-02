@@ -28,6 +28,10 @@ lint:
 test:
     {{ uv }} run pytest --verbose --color=yes tests
 
+# Run the tests in another engine's environment, kept in .venv-<engine>
+test-engine engine:
+    UV_PROJECT_ENVIRONMENT=.venv-{{ engine }} {{ uv }} run --no-default-groups --group dev --group {{ engine }} pytest --verbose --color=yes tests
+
 # Check the lock, format, lint, and test project; fails on any uv warning
 validate: check-lock format lint test
 

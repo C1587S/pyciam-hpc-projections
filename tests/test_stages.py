@@ -10,6 +10,7 @@ from conftest import (
     SCENARIOS,
     SEG_IRS,
     SEGS,
+    needs_engine,
     npv_value,
     pool_runner,
     refa_value,
@@ -56,6 +57,32 @@ def test_local_income_store_keeps_values_and_renames_exposure(run):
     assert ir.seg_ir.dtype.kind == "U" and (paths.input("sliiders_ir") / "zarr.json").is_file()
     assert (runner.store / ".zgroup").is_file() and not list(runner.store.rglob("zarr.json"))
     np.testing.assert_array_equal(ir.pop_2019.values, source.pop_2014.values)
+
+
+def test_the_regional_engine_reads_the_exposure_under_its_own_names(regional):
+    paths = regional()
+    runner = step(paths, "sliiders")
+    runner.run()
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    ir = xr.open_zarr(runner.store, chunks=None)
+    assert {"K_2014", "pop_2014"} <= set(ir.data_vars) and "K_2019" not in ir.data_vars
+    np.testing.assert_array_equal(ir.pop_2014.values, source.pop_2014.values)
+    xr.testing.assert_identical(ir.rho, source.rho)
+
+
+@needs_engine("regional-scc")
+def test_the_regional_engine_collapses_the_store_it_is_given(regional):
+    paths = regional()
+    step(paths, "sliiders").run()
+    runner = step(paths, "sliiders-seg")
+    runner.run()
+    seg = xr.open_zarr(runner.store, chunks=None)
+    source = xr.open_zarr(paths.input("sliiders_ir"), chunks=None)
+    assert list(seg.seg.values) == sorted(set(SEGS))
+    both = source.pop_2014.isel(seg_ir=[1, 2]).sum("seg_ir")
+    np.testing.assert_allclose(seg.pop_2014.sel(seg="seg_00002"), both)
+    # this engine weighs the store's vsl into the segments, which refA then reads
+    assert "vsl" in seg.data_vars
 
 
 def test_global_income_store_has_one_rho(run):

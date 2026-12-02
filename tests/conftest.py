@@ -1,8 +1,12 @@
 """A run on small synthetic stores, with pyCIAM's model calls replaced by arithmetic."""
 
+import importlib.metadata
+import json
 import os
 import shutil
+import tomllib
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -29,6 +33,20 @@ OVERRIDES = [
     "chunks.sample=3",
     "chunks.optimize_sample=6",
 ]
+
+
+def installed_engine():
+    """The engine whose pyCIAM this environment holds: an environment holds one."""
+    dist = importlib.metadata.distribution("python-ciam")
+    commit = json.loads(dist.read_text("direct_url.json"))["vcs_info"]["commit_id"]
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    sources = tomllib.loads(pyproject.read_text())["tool"]["uv"]["sources"]["python-ciam"]
+    return next(source["group"] for source in sources if source["rev"] == commit)
+
+
+def needs_engine(name):
+    """For a test that calls pyCIAM itself, which only one engine's environment can."""
+    return pytest.mark.skipif(installed_engine() != name, reason=f"runs with the {name} engine")
 
 
 def write_v3(ds, path, **kwargs):
@@ -156,6 +174,23 @@ aggregate = {{ task_seconds = 900, mem = "32G", cpus = 2 }}
     return make
 
 
+@pytest.fixture
+def regional(run):
+    """Run paths of the regional-scc project over the same stores."""
+
+    def make(scenarios=("optimal",), overrides=(), **kwargs):
+        config = cfg.resolve(
+            "test",
+            "regional-scc",
+            overrides=[*OVERRIDES, *overrides],
+            scenarios=scenarios,
+            **kwargs,
+        )
+        return RunPaths(config, "r1")
+
+    return make
+
+
 def refa_value(seg, sample):
     return int(seg[-1]) + sample / 100
 
@@ -216,6 +251,8 @@ def calc_all_cases(fts_map, params, econ_input_path, slr_input_paths, **kwargs):
 @pytest.fixture
 def model(monkeypatch):
     """pyCIAM's get_refA and calc_all_cases, with arithmetic in place of the model."""
+    if installed_engine() != "inequality":
+        pytest.skip("the stages it stands in for call the inequality engine")
     import pyCIAM.run
 
     monkeypatch.setattr(pyCIAM.run, "get_refA", get_refa)

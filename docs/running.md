@@ -25,7 +25,7 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 
 Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. The inequality project gives its SLR stores as existing results.
 
-A step runs with the engines its stage calls: stage 1 with `regional-scc`, stages 2 to 6 with `inequality`.
+A step runs with the engines its stage calls: stage 1 with `regional-scc`, stage 2 with both, stages 3 to 6 with `inequality`. Stage 2 renames the exposure for the inequality engine only; the other reads it under any year.
 
 Stage 2 steps write a whole store, which appears only once complete. Stages 1 and 3 to 6 fill their stores in tasks of whole chunks:
 
