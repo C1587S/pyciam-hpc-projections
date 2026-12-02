@@ -247,6 +247,7 @@ def load(config, paths, step):
         "aggregate": (aggregate.Aggregate, regions.Regions),
         "percapita": (percapita.PerCapita,),
         "combine": (percapita.Combined,),
+        "gmsl": (percapita.BinLevels,),
     }
     if step.existing:
         raise ConfigError(f"{step.name} is an existing result and does not run")

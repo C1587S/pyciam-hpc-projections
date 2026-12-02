@@ -24,7 +24,7 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 | 5 | `optimize:<scenario id>` | the least-cost case of each segment, in the same store |
 | 4, 5 | `adapt:<scenario id>` | both in one step: the costs without adaptation and of the least-cost case, for the output years |
 | 6 | `aggregate:<scenario id>` | the output cases by impact region, with the gadmid views; with the regional-scc engine, the regions a run covers in full, without views |
-| 7 | `percapita:<scenario id>`, `combine` | per-capita damages by GMSL bin, and the run's scenarios in one store |
+| 7 | `percapita:<scenario id>`, `combine`, `gmsl` | per-capita damages by GMSL bin, the run's scenarios in one store, and the GMSL of each bin |
 
 Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. `slr-ncc` then adds to the same store the sea level without climate change, which moves with the land alone: the scenario `slr.no_vlm_scenario` less `inputs.slr_no_vlm`, the same scenario computed without land motion, each in whole millimetres. Stages 3 and 4 wait for both variables to be whole. The inequality project gives its SLR stores as existing results.
 
@@ -49,7 +49,7 @@ For the segments in `debug.segments` the task also writes what it otherwise drop
 
 It decides as earlier runs did, on what they had stored: costs and NPV in float32, the cost types added one after another, and the NPV of a segment's regions added before no adaptation is given a tie.
 
-Stage 7 turns the finals into damages per person by GMSL bin. For each region, year, bin and batch the bin map names a trajectory: `histclim` is the least-cost case's cost in that year under the same sample without climate change, `delta` the cost under the trajectory less that one, both divided by the population in `inputs.population`, whose region names `inputs.region_names` gives. A region without population there is left out, and a cell without people or with an empty bin is null. `combine` joins the scenarios of a run along `adapt_type`, under the names `config/scenarios.toml` gives them.
+Stage 7 turns the finals into damages per person by GMSL bin. For each region, year, bin and batch the bin map names a trajectory: `histclim` is the least-cost case's cost in that year under the same sample without climate change, `delta` the cost under the trajectory less that one, both divided by the population in `inputs.population`, whose region names `inputs.region_names` gives. A region without population there is left out, and a cell without people or with an empty bin is null. `combine` joins the scenarios of a run along `adapt_type`, under the names `config/scenarios.toml` gives them. `gmsl` writes the bin map's global mean sea level, `gmsl`, for the same years, batches and bins.
 
 ## Completeness
 

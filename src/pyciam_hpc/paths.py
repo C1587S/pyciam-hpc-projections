@@ -39,6 +39,7 @@ STEP_WRITES = {
     "aggregate": ("final", *FINAL_VIEWS),
     "percapita": ("percapita",),
     "combine": ("combined",),
+    "gmsl": ("gmsl",),
 }
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -252,6 +253,11 @@ class RunPaths:
         """The per-capita results of every scenario of the run."""
         return self._existing("combine", "combined") or self.outputs / "percapita.zarr"
 
+    @property
+    def gmsl(self):
+        """The global mean sea level of the bins the per-capita results are by."""
+        return self._existing("gmsl", "gmsl") or self.outputs / "gmsl.zarr"
+
     def _ir_store(self, key):
         return self._existing(f"sliiders:{key}", "ir") or self.stores / "sliiders" / f"{key}.zarr"
 
@@ -381,6 +387,8 @@ class RunPaths:
             }
             add(7, f"percapita:{s.id}", reads, {"percapita": self.percapita(s)})
         add(7, "combine", {s.id: self.percapita(s) for s in scenarios}, {"combined": self.combined})
+        reads = {"binmap": self.binmap, "percapita": self.combined}
+        add(7, "gmsl", reads, {"gmsl": self.gmsl})
 
     def step(self, name):
         """The step of the plan with this name."""

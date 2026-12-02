@@ -146,6 +146,8 @@ def staged(regional):
                 },
                 coords={"year": [2020, 2021], "batch": [0, 1], "slr": [0, 1]},
             )
+            levels = np.arange(40, 48, dtype="int16").reshape(2, 2, 2)
+            binmap["gsl_msl05"] = (("year", "batch", "slr"), levels, {"units": "mm"})
             binmap.to_zarr(paths.binmap, zarr_format=2)
         return paths
 
@@ -249,6 +251,7 @@ def test_the_plan_of_a_project_with_trajectories(staged):
         (6, f"aggregate:{scenario.id}"),
         (7, f"percapita:{scenario.id}"),
         (7, "combine"),
+        (7, "gmsl"),
     ]
     adapt = paths.step(f"adapt:{scenario.id}")
     assert paths.step("binmap").existing and adapt.reads["binmap"] == paths.binmap
@@ -721,6 +724,25 @@ def test_the_scenarios_of_a_run_join_along_adapt_type(peopled, engine):
         for name in ("histclim", "delta"):
             np.testing.assert_array_equal(both[name].sel(adapt_type=label).values, one[name].values)
     assert (both.delta.sel(adapt_type="optimal") != both.delta.sel(adapt_type="fixedadapt")).any()
+
+
+def test_the_gmsl_of_each_bin_goes_beside_the_per_capita_results(peopled):
+    paths = peopled(subset=early())
+    step = paths.step("gmsl")
+    assert dict(step.reads) == {"binmap": paths.binmap, "percapita": paths.combined}
+    assert step.writes["gmsl"] == paths.outputs / "gmsl.zarr"
+    # the years and batch names of the results, which hold one of the bin map's years
+    results = xr.Dataset(coords={"year": [2020], "batch": ["batch0", "batch1"], "slr": [0, 1]})
+    results.to_zarr(paths.combined, zarr_format=2)
+    runner = stages.load(paths.config, paths, step)
+    assert not runner.done()
+    runner.run()
+    out = xr.open_zarr(paths.gmsl, chunks=None)
+    assert list(out.data_vars) == ["gmsl"] and out.gmsl.dims == ("year", "batch", "slr")
+    assert out.gmsl.dtype == "int16" and out.gmsl.attrs == {"units": "mm"}
+    assert list(out.year.values) == [2020] and list(out.batch.values) == ["batch0", "batch1"]
+    np.testing.assert_array_equal(out.gmsl.values, np.arange(40, 44).reshape(1, 2, 2))
+    assert runner.done()
 
 
 def test_a_subset_of_years_has_per_capita_damages_for_them(peopled, engine):

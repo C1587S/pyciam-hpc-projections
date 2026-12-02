@@ -20,6 +20,7 @@ from pyciam_hpc.tasks import TaskGrid
 ENGINES = ("regional-scc",)
 
 CASE = "optimalfixed"
+GMSL = "gsl_msl05"
 REGION_CHUNK = 100
 YEAR_CHUNK = 10
 ORDER = ("region", "year", "batch", "slr", "model", "ssp")
@@ -179,3 +180,16 @@ class Combined(stages.StoreStep):
         # in this thread, as the rest of the process
         with dask.config.set(scheduler="synchronous"):
             super().run(overwrite)
+
+
+class BinLevels(stages.StoreStep):
+    """The global mean sea level of each bin: the bin map's, for the years and under the
+    batch names of the per-capita results, which a reader sets beside it."""
+
+    def dataset(self):
+        binmap = xr.open_zarr(str(self.step.reads["binmap"]), chunks=None)
+        results = xr.open_zarr(str(self.step.reads["percapita"]), chunks=None)
+        if GMSL not in binmap:
+            raise stages.StepError(f"{self.step.reads['binmap']} has no {GMSL}")
+        level = binmap[GMSL].sel(year=results.year.values).load().rename("gmsl")
+        return level.assign_coords(batch=results.batch.values).to_dataset()
