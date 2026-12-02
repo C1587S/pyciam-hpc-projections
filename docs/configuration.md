@@ -12,7 +12,7 @@ Later layers win:
 
 1. `config/sites/<site>.toml`: roots, read-only paths and, under `[slurm]`, how steps run as jobs.
 2. `config/projects/<name>.toml`: engine, scenarios, chunks, dollars, VSL, outputs, inputs, existing results and pyCIAM parameters.
-3. `config/subsets/<name>.toml`, optional: a smaller run, of whole segments and the first samples.
+3. `config/subsets/<name>.toml`, optional: a smaller run, of whole segments and the first samples or, for a project with trajectories, those of some years of its bin map.
 4. `--scenarios`, `--existing STEP=PATH`, and `--set KEY=VALUE` with VALUE read as TOML.
 
 Unknown keys fail, and `--set` only changes keys the files set. The hash leaves out the site and the scenarios, so a run hashes the same on the laptop and the RCC and can gain scenarios. The default run id is its first 12 characters.
@@ -56,6 +56,7 @@ sliiders/<income>.zarr                  stage 2
 sliiders-seg/<refa>.zarr                stage 2
 refa/<refa>.zarr                        stage 3
 runs/<scenario id>/costs-by-case.zarr   stages 4 and 5
+runs/<scenario id>/costs.zarr           stages 4 and 5 as adapt
 ```
 
 Finals go to `<outputs>/<project>/<run id>/<scenario id>.zarr`, plus `_gadmid` and `_gadmid_coastal` views. Writes outside the work and outputs roots, or under a read-only path, are refused.

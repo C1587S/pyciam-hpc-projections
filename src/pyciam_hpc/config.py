@@ -33,6 +33,11 @@ class ConfigError(ValueError):
     pass
 
 
+# Marks a field added after 0.1.0. At its default it is left out of the hash, so a config
+# that does not set it keeps the hash it had.
+LATER = MappingProxyType({"later": True})
+
+
 @dataclass(frozen=True)
 class Roots:
     cil: str
@@ -134,12 +139,26 @@ class Output:
 
 
 @dataclass(frozen=True)
+class Trajectories:
+    """A run of the SLR trajectories a GMSL bin map selects, each a scenario and sample of
+    the SLR store, with the sea level without climate change of each of their samples. A
+    task takes `chunk` of them and gives pyCIAM `batch` at a time. elev_slices is how many
+    elevation slices pyCIAM takes at once, 0 for all of them."""
+
+    chunk: int
+    batch: int
+    elev_slices: int = 0
+
+
+@dataclass(frozen=True)
 class Subset:
-    """A smaller run: whole segments, and the first samples of the SLR store (0 is all)."""
+    """A smaller run: whole segments, and the first samples of the SLR store (0 is all)
+    or, of the trajectories of a bin map, those of some of its years (none is all)."""
 
     name: str = "full"
     segments: tuple[str, ...] = ()
     samples: int = 0
+    years: tuple[int, ...] = dataclasses.field(default=(), metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -160,6 +179,7 @@ class Config:
         default_factory=lambda: MappingProxyType({})
     )
     subset: Subset = Subset()
+    trajectories: Trajectories | None = dataclasses.field(default=None, metadata=LATER)
 
     def to_dict(self):
         return _plain(self)
@@ -171,7 +191,8 @@ class Config:
         Not the site, which only says where they are, nor the scenarios, whose
         stores are named by scenario.
         """
-        payload = {k: v for k, v in self.to_dict().items() if k not in ("site", "scenarios")}
+        payload = _plain(self, hashing=True)
+        payload = {k: v for k, v in payload.items() if k not in ("site", "scenarios")}
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -221,6 +242,15 @@ def _check(config):
         )
     if config.subset.samples < 0:
         raise ConfigError("subset.samples must not be negative")
+    if config.trajectories is None:
+        if config.subset.years:
+            raise ConfigError("subset.years are years of a bin map; the project has none")
+    else:
+        t = config.trajectories
+        if min(t.chunk, t.batch) < 1 or t.elev_slices < 0:
+            raise ConfigError(
+                "trajectories: chunk and batch must be positive and elev_slices not negative"
+            )
     try:
         deflator.factor(dollars.store_year, dollars.output_year)
         deflator.factor(vsl.base_year, dollars.store_year)
@@ -377,14 +407,19 @@ def _convert(tp, value, where):
     return value
 
 
-def _plain(obj):
-    """JSON-ready copy: dataclasses and mappings as dicts, tuples as lists."""
+def _plain(obj, hashing=False):
+    """JSON-ready copy: dataclasses and mappings as dicts, tuples as lists. For the hash,
+    without the later fields that are at their default."""
     if isinstance(obj, registry.Scenario):
         return obj.id
     if dataclasses.is_dataclass(obj):
-        return {f.name: _plain(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+        return {
+            f.name: _plain(getattr(obj, f.name), hashing)
+            for f in dataclasses.fields(obj)
+            if not (hashing and f.metadata.get("later") and getattr(obj, f.name) == f.default)
+        }
     if isinstance(obj, collections.abc.Mapping):
-        return {k: _plain(v) for k, v in obj.items()}
+        return {k: _plain(v, hashing) for k, v in obj.items()}
     if isinstance(obj, tuple | list):
-        return [_plain(v) for v in obj]
+        return [_plain(v, hashing) for v in obj]
     return obj

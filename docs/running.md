@@ -16,16 +16,18 @@ uv run pyciam-hpc jobs --site rcc --project inequality
 | stage | step | writes |
 |---|---|---|
 | 1 | `slr`, `slr:climate-global` | the SLR stores |
+| 1 | `binmap` | the GMSL bin map that selects a run's trajectories, an existing result |
 | 2 | `sliiders:<income>` | the input store with the exposure renamed and, for global income, one rho |
 | 2 | `sliiders-seg:<refa>` | that store collapsed to segments |
 | 3 | `refa:<refa>` | refA by segment and sample; with the regional-scc engine by segment, under the median sea level without climate change |
 | 4 | `calc:<scenario id>` | costs and NPV of the ten solve cases, for the output years |
 | 5 | `optimize:<scenario id>` | the least-cost case of each segment, in the same store |
+| 4, 5 | `adapt:<scenario id>` | both in one step: the costs without adaptation and of the least-cost case, for the output years |
 | 6 | `aggregate:<scenario id>` | the output cases by impact region, with the gadmid views |
 
 Stage 1 runs for a project that gives a store of SSP samples, `inputs.slr_samples`: every sample of each workflow and scenario on a grid of sites. `slr` keeps the site nearest to each segment, and the pairs of workflow and scenario that are not interpolated from another scenario, in the int16 millimetres pyCIAM read in earlier runs. A task is 64 sites and reads the chunk files of the samples that hold them. It refuses a site whose chunk file is absent, so a copy of that store needs only the files of the run's sites. The inequality project gives its SLR stores as existing results.
 
-A step runs with the engines its stage calls: stage 1 with `regional-scc`, stages 2 and 3 with both, stages 4 to 6 with `inequality`. Stage 2 renames the exposure for the inequality engine only; the other reads it under any year.
+A step runs with the engines its stage calls: stage 1 with `regional-scc`, stages 2 and 3 with both, `calc`, `optimize` and `aggregate` with `inequality`, `adapt` with `regional-scc`. Stage 2 renames the exposure for the inequality engine only; the other reads it under any year.
 
 Stage 2 steps write a whole store, which appears only once complete. Stages 1 and 3 to 6 fill their stores in tasks of whole chunks:
 
@@ -37,6 +39,12 @@ Stage 2 steps write a whole store, which appears only once complete. Stages 1 an
 Every process gives its numerical libraries one thread, so a job uses one core per process.
 
 Stage 6 adds the seg_ir of a region in float32, where the order of the terms shows in the last digits. It is the order xarray gives a Dask array of the whole store in the chunks of stage 4: the seg_ir of a chunk first, then the chunks four at a time. The reference finals were added this way, and a run of part of the store gives a region the sum the whole store would.
+
+## Trajectories
+
+A project with a `[trajectories]` table runs the trajectories its bin map names: each pair of scenario and sample once, and the sea level without climate change of each of their samples. Its output keeps every model year, so the costs of all ten cases cannot be stored, and the least-cost case is that of a whole segment. An `adapt` task therefore takes a whole segment and `chunk` trajectories, gives pyCIAM `batch` of them at a time for each region, and writes two cases summed over cost types, with the case chosen.
+
+It decides as earlier runs did, on what they had stored: costs and NPV in float32, the cost types added one after another, and the NPV of a segment's regions added before no adaptation is given a tie.
 
 ## Completeness
 

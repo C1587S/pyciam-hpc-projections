@@ -211,7 +211,16 @@ def scenarios(config, slr):
 
 def load(config, paths, step):
     """The runner of a step of the plan."""
-    from pyciam_hpc.stages import aggregate, calc, inputs, optimize, refa, refa_median, slr
+    from pyciam_hpc.stages import (
+        adapt,
+        aggregate,
+        calc,
+        inputs,
+        optimize,
+        refa,
+        refa_median,
+        slr,
+    )
 
     kinds = {
         "slr": (slr.SiteSeaLevel,),
@@ -220,6 +229,7 @@ def load(config, paths, step):
         "refa": (refa.Refa, refa_median.MedianRefa),
         "calc": (calc.Calc,),
         "optimize": (optimize.Optimize,),
+        "adapt": (adapt.Adapt,),
         "aggregate": (aggregate.Aggregate,),
     }
     if step.existing:

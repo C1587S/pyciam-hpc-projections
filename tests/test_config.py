@@ -193,3 +193,20 @@ def test_config_is_frozen():
         c.engine = "other"
     with pytest.raises(TypeError):
         c.params["dr"] = 0.03
+
+
+def test_later_options_leave_earlier_hashes_alone(tmp_path):
+    # milestone 1 ran with this hash; its run folders take no other
+    assert cfg.resolve("rcc", "inequality", "milestone1").hash[:12] == "907eca2e929f"
+    assert cfg.resolve("rcc", "inequality").trajectories is None
+    regional = cfg.resolve("rcc", "regional-scc")
+    assert regional.trajectories.chunk == 1000 and regional.trajectories.elev_slices == 0
+    assert "trajectories" in regional.to_dict()
+    other = cfg.resolve("rcc", "regional-scc", overrides=["trajectories.batch=7"])
+    assert other.hash != regional.hash
+
+
+@pytest.mark.parametrize("override", ["trajectories.chunk=0", "trajectories.elev_slices=-1"])
+def test_bad_trajectories(override):
+    with pytest.raises(ConfigError, match="trajectories: chunk and batch must be positive"):
+        cfg.resolve("rcc", "regional-scc", overrides=[override])

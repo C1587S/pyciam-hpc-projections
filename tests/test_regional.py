@@ -2,14 +2,31 @@
 that takes the arguments pyCIAM 1.5.0 does."""
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
-from conftest import SEGS
+from conftest import IAMS, SEG_IRS, SEGS, SSPS
 
-from pyciam_hpc import stages
+from pyciam_hpc import config as cfg
+from pyciam_hpc import stages, trajectories
+from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
 
 UNIQUE_SEGS = sorted(set(SEGS))
+MODEL_YEARS = np.arange(2005, 2031)
+CASES = 10
+# year, batch, slr of the bin map: one pair twice, two pairs with one sample, an empty bin
+BINMAP = {
+    "scenario": [
+        [["ssp2_wf_1", "ssp5_wf_2"], ["ssp2_wf_1", ""]],
+        [["ssp5_wf_2", "ssp1_wf_1"], ["ssp2_wf_1", "ssp5_wf_2"]],
+    ],
+    "sample": [[[7, 3], [7, 0]], [[3, 12], [5, 7]]],
+}
+TRAJECTORIES = [
+    ("ncc_ar6", 3), ("ncc_ar6", 5), ("ncc_ar6", 7), ("ncc_ar6", 12),
+    ("ssp1_wf_1", 12), ("ssp2_wf_1", 5), ("ssp2_wf_1", 7), ("ssp5_wf_2", 3), ("ssp5_wf_2", 7),
+]  # fmt: skip
 
 
 def refa_height(seg):
@@ -33,14 +50,76 @@ def get_refa(segs, econ_input_path, slr_input_path, params, **kwargs):
     )
 
 
+def cost(case, costtype, region, name, year, ssp, iam):
+    """A cost that is never whole in float32, with a least-cost case that moves from
+    cell to cell and never ties."""
+    cell = SEG_IRS.index(region) * 5 + sum(map(ord, name)) + SSPS.index(ssp) * 3 + IAMS.index(iam)
+    level = 1000.0 + ((case * 37 + cell * 11) % 101) * 10 + case / 7
+    return level * (costtype + 1) / 21 * (1 + (year - 2005) / 100) + 1 / 3
+
+
+def load_ciam_inputs(econ, slr, params, **kwargs):
+    """pyCIAM.io.load_ciam_inputs of 1.5.0, for one region and a list of trajectories."""
+    (region,) = kwargs["selectors"][kwargs["seg_var"]]
+    assert kwargs["slr_names"] == ["ar6"] and kwargs["mc_dim"] == "sample"
+    assert kwargs["quantiles"] is None and kwargs["storage_options"] is None
+    assert region in xr.open_zarr(econ, chunks=None).seg_ir.values
+    for path in (*slr, kwargs["surge_lookup_store"]):
+        xr.open_zarr(path, chunks=None)
+    names = [f"{scenario}_{sample}" for scenario, sample in kwargs["scen_mc_filter"]]
+    inputs = xr.Dataset(
+        {
+            "dfact": ("year", (1 / (1 + params["dr"])) ** (MODEL_YEARS - params["npv_start"])),
+            "npv_start": params["npv_start"],
+        },
+        coords={"year": MODEL_YEARS, "seg": [region]},
+    )
+    sea = xr.DataArray(
+        np.zeros((len(names), len(MODEL_YEARS))),
+        dims=("scen_mc", "year"),
+        coords={"scen_mc": np.array(names, dtype=object), "year": MODEL_YEARS},
+    )
+    return inputs, sea, "the surge lookup"
+
+
+def calc_costs(inputs, sea, surge_lookup, elev_chunksize, min_R_noadapt):
+    """pyCIAM.run.calc_costs: by case and cost type, for the trajectories it is given."""
+    from pyCIAM.constants import COSTTYPES, SOLVCASES
+
+    (region,) = inputs.seg.values
+    assert surge_lookup == "the surge lookup" and elev_chunksize is None
+    # the segment's refA, under the region's name as pyCIAM wants it
+    assert list(min_R_noadapt.seg.values) == [region]
+    assert min_R_noadapt.values.tolist() == [refa_height("_".join(region.split("_")[:2]))]
+    coords = {
+        "case": SOLVCASES,
+        "costtype": COSTTYPES,
+        "seg": [region],
+        "scen_mc": sea.scen_mc.values,
+        "year": MODEL_YEARS,
+        "ssp": SSPS,
+        "iam": IAMS,
+    }
+    out = xr.DataArray(
+        np.zeros([len(v) for v in coords.values()]), dims=list(coords), coords=coords
+    )
+    for index in np.ndindex(out.shape):
+        labels = [v[i] for v, i in zip(coords.values(), index, strict=True)]
+        out.values[index] = cost(index[0], index[1], *labels[2:])
+    return out
+
+
 @pytest.fixture
 def engine(monkeypatch):
     """pyCIAM's functions as the regional-scc stages call them, with arithmetic in place
     of the model. They are looked up when a task runs, so either engine's package takes
     the patch."""
+    import pyCIAM.io
     import pyCIAM.run
 
     monkeypatch.setattr(pyCIAM.run, "get_refA", get_refa)
+    monkeypatch.setattr(pyCIAM.io, "load_ciam_inputs", load_ciam_inputs)
+    monkeypatch.setattr(pyCIAM.run, "calc_costs", calc_costs)
 
 
 @pytest.fixture
@@ -55,6 +134,15 @@ def staged(regional):
                 seg.to_zarr(paths.seg_store(scenario), zarr_format=2)
         if not paths.slr("local").exists():
             xr.Dataset({"lsl_msl05": ("site_id", [0])}).to_zarr(paths.slr("local"), zarr_format=2)
+        if not paths.binmap.exists():
+            binmap = xr.Dataset(
+                {
+                    name: (("year", "batch", "slr"), np.array(values, dtype=dtype))
+                    for (name, values), dtype in zip(BINMAP.items(), (object, "int16"), strict=True)
+                },
+                coords={"year": [2020, 2021], "batch": [0, 1], "slr": [0, 1]},
+            )
+            binmap.to_zarr(paths.binmap, zarr_format=2)
         return paths
 
     return make
@@ -65,7 +153,7 @@ def step(paths, kind):
     return stages.load(paths.config, paths, paths.step(name))
 
 
-def run(runner):
+def finish(runner):
     runner.prepare()
     stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
     assert not runner.unfinished()
@@ -80,7 +168,7 @@ def test_refa_is_one_height_per_segment(staged, engine):
     assert len(runner.grid()) == len(runner.unfinished()) == 2
     stages.run_tasks(runner, runner.shard(1, 2), log=lambda line: None)
     assert [t.index for t in runner.unfinished()] == [(0,)]
-    run(runner)
+    finish(runner)
     refa = xr.open_zarr(runner.store, chunks=None)
     assert refa.refA.dims == ("seg",) and refa.refA.dtype == "float64"
     assert refa.case.dtype == "uint8" and refa.refA.encoding["chunks"] == (2,)
@@ -92,7 +180,7 @@ def test_refa_is_one_height_per_segment(staged, engine):
 
 def test_refa_of_a_subset_holds_its_segments(staged, engine):
     paths = staged(subset="pair")
-    refa = xr.open_zarr(run(step(paths, "refa")).store, chunks=None)
+    refa = xr.open_zarr(finish(step(paths, "refa")).store, chunks=None)
     assert list(refa.seg.values) == ["seg_00001", "seg_00003"]
     np.testing.assert_array_equal(refa.refA.values, [0.25, 0.75])
 
@@ -120,7 +208,7 @@ def test_a_scenario_with_its_own_refa_runs_stage_3_twice(staged, engine):
         "refa:income-local",
     ]
     for name in names:
-        refa = xr.open_zarr(run(stages.load(paths.config, paths, paths.step(name))).store)
+        refa = xr.open_zarr(finish(stages.load(paths.config, paths, paths.step(name))).store)
         assert refa.sizes == {"seg": 4}
 
 
@@ -129,3 +217,157 @@ def test_stage_3_of_the_other_engine_is_not_offered(staged):
     assert type(step(paths, "refa")).__name__ == "MedianRefa"
     stray = Step(3, "refa:income-local", {}, {"refa": paths.stores / "x.zarr"})
     assert type(stages.load(paths.config, paths, stray)).__module__.endswith("refa_median")
+
+
+def test_trajectories_are_each_pair_once_and_every_sample_without_climate_change(staged):
+    paths = staged()
+    found = trajectories.from_binmap(paths.binmap, "ncc_ar6", "sample")
+    assert list(found) == TRAJECTORIES and found.names == ["scenario", "sample"]
+    assert trajectories.names(found)[:2] == ["ncc_ar6_3", "ncc_ar6_5"]
+    first = trajectories.from_binmap(paths.binmap, "ncc_ar6", "sample", years=(2020,))
+    assert list(first) == [("ncc_ar6", 3), ("ncc_ar6", 7), ("ssp2_wf_1", 7), ("ssp5_wf_2", 3)]
+    with pytest.raises(ConfigError, match=r"subset.years: \[1999\] are not years of"):
+        trajectories.from_binmap(paths.binmap, "ncc_ar6", "sample", years=(1999, 2020))
+
+
+def test_the_plan_of_a_project_with_trajectories(staged):
+    paths = staged()
+    scenario = paths.config.scenarios[0]
+    names = [(s.stage, s.name) for s in paths.plan()]
+    assert names == [
+        (1, "slr"),
+        (1, "binmap"),
+        (2, "sliiders:income-local"),
+        (2, "sliiders-seg:income-local"),
+        (3, "refa:income-local"),
+        (4, f"adapt:{scenario.id}"),
+    ]
+    adapt = paths.step(f"adapt:{scenario.id}")
+    assert paths.step("binmap").existing and adapt.reads["binmap"] == paths.binmap
+    assert dict(adapt.writes) == {scenario.id: paths.stores / "runs" / scenario.id / "costs.zarr"}
+    elsewhere = staged(existing=[f"adapt:{scenario.id}=/somewhere/costs.zarr"])
+    assert elsewhere.step(f"adapt:{scenario.id}").existing
+    assert str(elsewhere.adapted(scenario)) == "/somewhere/costs.zarr"
+
+
+def expected(paths, regions, pairs):
+    """Costs without adaptation and of the least-cost case, and that case, for the
+    regions of one segment, worked out cell by cell."""
+    from pyCIAM.constants import COSTTYPES
+
+    years = list(paths.config.output.years)
+    dfact = (1 / (1 + 0.02)) ** (MODEL_YEARS - 2005)
+    names = [f"{scenario}_{sample}" for scenario, sample in pairs]
+    shape = (len(names), len(SSPS), len(IAMS))
+    costs = np.zeros((len(regions), 2, len(years), *shape), "float32")
+    optimal = np.zeros(shape, "uint8")
+    for t, name in enumerate(names):
+        for s, ssp in enumerate(SSPS):
+            for i, iam in enumerate(IAMS):
+                npv = np.zeros(CASES, "float64")
+                totals = {}
+                for region in regions:
+                    for case in range(CASES):
+                        by_year = np.array(
+                            [
+                                [cost(case, k, region, name, y, ssp, iam) for y in MODEL_YEARS]
+                                for k in range(len(COSTTYPES))
+                            ]
+                        )
+                        # NPV is stored in float32 before the regions are added
+                        npv[case] += np.float32((by_year.sum(axis=0) * dfact).sum())
+                        total = np.float32(0)
+                        for k in range(len(COSTTYPES)):
+                            total = total + by_year[k].astype("float32")
+                        totals[region, case] = total
+                npv = npv.astype("float32")
+                npv[0] -= np.float32(1)
+                best = int(np.argmin(npv))
+                optimal[t, s, i] = best
+                for r, region in enumerate(regions):
+                    at = [list(MODEL_YEARS).index(y) for y in years]
+                    costs[r, 0, :, t, s, i] = totals[region, 0][at]
+                    costs[r, 1, :, t, s, i] = totals[region, best][at]
+    return costs, optimal
+
+
+def test_a_task_decides_a_whole_segment_and_keeps_two_cases(staged, engine):
+    paths = staged(overrides=["trajectories.chunk=4", "trajectories.batch=3"])
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    runner = step(paths, "adapt")
+    runner.prepare()
+    grid = runner.grid()
+    # four segments by three chunks of the nine trajectories
+    assert grid.shape == (4, 3) and len(runner.unfinished()) == 12
+    second = grid.task((1, 0))
+    assert second.region == {"seg_ir": slice(1, 3), "scen_mc": slice(0, 4)}
+    stages.run_tasks(runner, [second], log=lambda line: None)
+    assert len(runner.unfinished()) == 11
+    finish(runner)
+
+    out = xr.open_zarr(runner.store, chunks=None)
+    assert out.costs.dims == ("seg_ir", "case", "year", "scen_mc", "ssp", "iam")
+    assert out.costs.dtype == "float32" and out.optimal_case.dtype == "uint8"
+    assert out.costs.encoding["chunks"][0] == 1 and out.costs.encoding["chunks"][3] == 4
+    assert list(out.seg_ir.values) == SEG_IRS
+    assert list(out.case.values) == ["noAdaptation", "optimalfixed"]
+    assert list(out.year.values) == list(paths.config.output.years)
+    assert list(out.scen_mc.values) == [f"{a}_{b}" for a, b in TRAJECTORIES]
+    assert list(out.scenario.values) == [a for a, _ in TRAJECTORIES]
+    assert list(out["sample"].values) == [b for _, b in TRAJECTORIES]
+    pairs = pd.MultiIndex.from_tuples(TRAJECTORIES)
+    seen = set()
+    for seg in UNIQUE_SEGS:
+        regions = [r for r, s in zip(SEG_IRS, SEGS, strict=True) if s == seg]
+        costs, optimal = expected(paths, regions, pairs)
+        np.testing.assert_array_equal(out.costs.sel(seg_ir=regions).values, costs)
+        for region in regions:
+            np.testing.assert_array_equal(out.optimal_case.sel(seg_ir=region).values, optimal)
+        seen |= set(optimal.ravel().tolist())
+    # the stand-in's least-cost case moves about, and is not always the first
+    assert len(seen) > 3
+    # the two regions of seg_00002 share its case, which neither would pick alone
+    alone = [expected(paths, [r], pairs)[1] for r in SEG_IRS[1:3]]
+    together = out.optimal_case.sel(seg_ir=SEG_IRS[1]).values
+    assert (alone[0] != together).any() and (alone[1] != together).any()
+
+
+def early(year=2020):
+    """A subset of two segments and the trajectories of one year of the bin map."""
+    text = f'[subset]\nname = "early"\nsegments = ["seg_00003", "seg_00001"]\nyears = [{year}]\n'
+    (cfg.CONFIG_DIR / "subsets" / "early.toml").write_text(text)
+    return "early"
+
+
+def test_a_subset_runs_its_segments_and_the_trajectories_of_its_years(staged, engine):
+    paths = staged(subset=early(), overrides=["trajectories.chunk=4"])
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    out = xr.open_zarr(finish(step(paths, "adapt")).store, chunks=None)
+    assert list(out.seg_ir.values) == [SEG_IRS[0], SEG_IRS[3]]
+    assert list(out.scen_mc.values) == ["ncc_ar6_3", "ncc_ar6_7", "ssp2_wf_1_7", "ssp5_wf_2_3"]
+    costs, _ = expected(paths, [SEG_IRS[3]], pd.MultiIndex.from_tuples(TRAJECTORIES[::2][:1]))
+    np.testing.assert_array_equal(
+        out.costs.sel(seg_ir=[SEG_IRS[3]], scen_mc=["ncc_ar6_3"]).values, costs
+    )
+
+
+def test_a_segment_without_refa_is_refused(staged, engine, capsys):
+    paths = staged()
+    step(paths, "sliiders").run()
+    refa = step(paths, "refa")
+    refa.prepare()
+    stages.run_tasks(refa, [refa.grid().task((0,))], log=lambda line: None)
+    runner = step(paths, "adapt")
+    runner.prepare()
+    with pytest.raises(stages.StepError):
+        stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    assert "refA is not written for seg_00003" in capsys.readouterr().err
+    # the segments of the first refA task ran
+    assert {t.index[0] for t in runner.unfinished()} == {2, 3}
+
+
+def test_years_of_a_bin_map_need_one(run):
+    with pytest.raises(ConfigError, match=r"subset\.years are years of a bin map"):
+        run(subset=early())

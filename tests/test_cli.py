@@ -1,6 +1,8 @@
 import json
+import shutil
 
 from pyciam_hpc import cli
+from pyciam_hpc import config as cfg
 
 
 def test_resolve_prints_the_config_and_hash(capsys):
@@ -24,8 +26,22 @@ def test_config_errors_exit_2(capsys):
     assert "the config files set no x" in capsys.readouterr().err
 
 
-def test_plan_says_which_input_is_not_set(capsys):
+def test_plan_says_which_input_is_not_set(capsys, tmp_path, monkeypatch):
+    config_dir = shutil.copytree(cfg.CONFIG_DIR, tmp_path / "config")
+    text = (config_dir / "projects" / "inequality.toml").read_text()
+    lines = [line for line in text.splitlines() if not line.startswith("coastal_gadmids")]
+    text = "\n".join(lines).replace('project = "inequality"', 'project = "inland"')
+    (config_dir / "projects" / "inland.toml").write_text(text)
+    monkeypatch.setattr(cfg, "CONFIG_DIR", config_dir)
+    argv = ["plan", "--site", "rcc", "--project", "inland"]
+    assert cli.main([*argv, "--scenarios", "income-local.climate-local"]) == 0
+    out = capsys.readouterr().out
+    assert "reads  coastal_gadmids: inputs.coastal_gadmids is not set" in out
+
+
+def test_plan_of_a_project_with_trajectories(capsys):
     assert cli.main(["plan", "--site", "rcc", "--project", "regional-scc"]) == 0
     out = capsys.readouterr().out
-    assert "reads  samples: " in out
-    assert "reads  coastal_gadmids: inputs.coastal_gadmids is not set" in out
+    assert "reads  samples: " in out and "exists binmap: " in out
+    assert "\nstage 4 calc: adapt:income-local.climate-local" in out
+    assert "optimize:" not in out and "aggregate:" not in out

@@ -16,14 +16,17 @@ STAGES = {1: "slr", 2: "inputs", 3: "refa", 4: "calc", 5: "optimize", 6: "aggreg
 # the gadmid and coastal-gadmid views of each final store
 FINAL_VIEWS = ("gadmid", "gadmid_coastal")
 
-# the stores each kind of step writes, by the names the plan gives them
+# The stores each kind of step writes, by the names the plan gives them; adapt writes
+# one for each of its scenarios, under the scenario's id.
 STEP_WRITES = {
     "slr": ("slr",),
+    "binmap": ("binmap",),
     "sliiders": ("ir",),
     "sliiders-seg": ("seg",),
     "refa": ("refa",),
     "calc": ("costs",),
     "optimize": ("costs",),
+    "adapt": None,
     "aggregate": ("final", *FINAL_VIEWS),
 }
 
@@ -120,12 +123,15 @@ class RunPaths:
         out = {}
         for step, value in self.config.existing.items():
             where = f"existing.{step}"
-            names = STEP_WRITES.get(step.partition(":")[0])
-            if names is None:
+            kind = step.partition(":")[0]
+            if kind not in STEP_WRITES:
                 raise ConfigError(f"{where}: not a step name; kinds are {', '.join(STEP_WRITES)}")
+            # by default one store per step, under the name of the kind's only write
+            names = STEP_WRITES[kind] or (step.partition(":")[2],)
             if isinstance(value, str) and len(names) == 1:
                 value = {names[0]: value}
-            if not isinstance(value, collections.abc.Mapping) or set(value) != set(names):
+            wrong = STEP_WRITES[kind] and set(value) != set(names)
+            if not isinstance(value, collections.abc.Mapping) or wrong:
                 raise ConfigError(f"{where}: expected a path for each of {', '.join(names)}")
             out[step] = {
                 name: _path(fill(str(text), values, where), where) for name, text in value.items()
@@ -189,6 +195,18 @@ class RunPaths:
     def refa(self, scenario):
         return self._refa(scenario.refa_key)
 
+    @property
+    def binmap(self):
+        """The GMSL bin map that selects a run's trajectories."""
+        return self._existing("binmap", "binmap") or self.stores / "slr" / "binmap.zarr"
+
+    def adapted(self, scenario):
+        """Stages 4 and 5 in one step: the costs of the cases the finals keep."""
+        return (
+            self._existing(f"adapt:{scenario.id}", scenario.id)
+            or self.stores / "runs" / scenario.id / "costs.zarr"
+        )
+
     def costs_by_case(self, scenario):
         """Stages 4 and 5 write one store; an existing optimize result stands for both."""
         return (
@@ -242,6 +260,8 @@ class RunPaths:
         if "slr_samples" in self.config.inputs:
             reads = {"samples": self.input("slr_samples"), "sliiders_ir": given("sliiders_ir")}
         add(1, "slr", reads, {"slr": self.slr("local")})
+        if self.config.trajectories:
+            add(1, "binmap", {}, {"binmap": self.binmap})
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
 
@@ -264,6 +284,10 @@ class RunPaths:
                 "surge_lookup": self.input("surge_lookup_seg"),
             }
             add(3, f"refa:{key}", reads, {"refa": self._refa(key)})
+
+        if self.config.trajectories:
+            self._trajectory_steps(add, scenarios)
+            return list(steps.values())
 
         for s in scenarios:
             reads = {
@@ -291,6 +315,18 @@ class RunPaths:
             writes |= {view: self.final(s, view) for view in FINAL_VIEWS}
             add(6, f"aggregate:{s.id}", reads, writes)
         return list(steps.values())
+
+    def _trajectory_steps(self, add, scenarios):
+        """Stage 4 on, for a project whose trajectories a bin map selects."""
+        for s in scenarios:
+            reads = {
+                "ir": self.ir_store(s),
+                "slr": self.slr(s.climate),
+                "refa": self.refa(s),
+                "surge_lookup": self.input("surge_lookup_seg_ir"),
+                "binmap": self.binmap,
+            }
+            add(4, f"adapt:{s.id}", reads, {s.id: self.adapted(s)})
 
     def step(self, name):
         """The step of the plan with this name."""

@@ -3,7 +3,11 @@ name = "regional-scc"
 
 # What the stages take from pyCIAM; container/check_image.py resolves each.
 requires = [
+    "pyCIAM.constants.COSTTYPES",
+    "pyCIAM.constants.SOLVCASES",
     "pyCIAM.io.get_nearest_slrs",
+    "pyCIAM.io.load_ciam_inputs",
+    "pyCIAM.run.calc_costs",
     "pyCIAM.run.get_refA",
     "pyCIAM.utils.collapse_econ_inputs_to_seg",
 ]
