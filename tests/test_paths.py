@@ -171,7 +171,6 @@ def test_every_input_of_the_regional_project_is_read():
 
 
 def test_a_regenerated_refa_gets_its_own_stores():
-    # the stages do not support globaladapt, but its paths resolve
     globaladapt = registry.load_names(cfg.CONFIG_DIR / "scenarios.toml")["regional-scc"][
         "globaladapt"
     ]

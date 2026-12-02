@@ -18,7 +18,7 @@ SUPPORTED = {
     "income": {"local", "global"},
     "climate": {"local", "global"},
     "weights": {None, "coastal_pop_2014", "national_pop_ssp2_iiasa_2010"},
-    "refa": {"shared"},
+    "refa": {"shared", "own"},
     "method": {"full"},
 }
 

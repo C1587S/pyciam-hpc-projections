@@ -134,10 +134,10 @@ def test_scenarios_by_name_or_id_once_each():
 def test_unsupported_scenarios_are_refused():
     with pytest.raises(ConfigError, match="not a scenario name for inequality"):
         cfg.resolve("rcc", "inequality", scenarios=["globaladapt"])
-    globaladapt = "income-global.climate-local.weights-national_pop_ssp2_iiasa_2010.refa-own"
-    unsupported = "(refa=own)"
-    with pytest.raises(ConfigError, match=re.escape(f"do not support {globaladapt} {unsupported}")):
-        cfg.resolve("rcc", "inequality", scenarios=[globaladapt])
+    fixedadapt = "income-own_2000_2014.climate-local.method-rescale"
+    unsupported = "(income=own_2000_2014, method=rescale)"
+    with pytest.raises(ConfigError, match=re.escape(f"do not support {fixedadapt} {unsupported}")):
+        cfg.resolve("rcc", "inequality", scenarios=[fixedadapt])
 
 
 def test_hash_ignores_site_and_scenarios():

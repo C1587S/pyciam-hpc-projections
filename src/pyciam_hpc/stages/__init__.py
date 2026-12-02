@@ -211,22 +211,27 @@ def scenarios(config, slr):
 
 def load(config, paths, step):
     """The runner of a step of the plan."""
-    from pyciam_hpc.stages import aggregate, calc, inputs, optimize, refa, slr
+    from pyciam_hpc.stages import aggregate, calc, inputs, optimize, refa, refa_median, slr
 
     kinds = {
-        "slr": slr.SiteSeaLevel,
-        "sliiders": inputs.IRStore,
-        "sliiders-seg": inputs.SegStore,
-        "refa": refa.Refa,
-        "calc": calc.Calc,
-        "optimize": optimize.Optimize,
-        "aggregate": aggregate.Aggregate,
+        "slr": (slr.SiteSeaLevel,),
+        "sliiders": (inputs.IRStore,),
+        "sliiders-seg": (inputs.SegStore,),
+        "refa": (refa.Refa, refa_median.MedianRefa),
+        "calc": (calc.Calc,),
+        "optimize": (optimize.Optimize,),
+        "aggregate": (aggregate.Aggregate,),
     }
     if step.existing:
         raise ConfigError(f"{step.name} is an existing result and does not run")
-    runner = kinds.get(step.kind)
     # each stage module names the engines whose pyCIAM it calls
-    if runner is None or config.engine not in sys.modules[runner.__module__].ENGINES:
+    runners = [
+        runner
+        for runner in kinds.get(step.kind, ())
+        if config.engine in sys.modules[runner.__module__].ENGINES
+    ]
+    runner = runners[0] if runners else None
+    if runner is None:
         raise ConfigError(
             f"{step.name}: the stages do not produce it with the {config.engine} engine; "
             "give it under [existing]"
