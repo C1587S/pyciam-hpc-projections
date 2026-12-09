@@ -1,5 +1,4 @@
-# The names earlier runs used, with the weighting each actually ran with.
-# Scoped per project because "globaladapt" names different runs in each.
+# Scenario names, per project: a name may stand for another scenario in each.
 
 [inequality.fulladapt]
 income = "local"

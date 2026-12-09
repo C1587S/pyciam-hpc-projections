@@ -1,9 +1,9 @@
-# 304 whole segments (635 seg_ir) with every sample, to compare a run with the references:
-# the segments of 5 impact regions from each stratum of income, segments per region and
-# coastal reference membership; of one region with a segment that spans 10 regions; and of
-# 3 regions without coast length, where protection costs nothing and is always chosen.
+# 304 whole segments (635 seg_ir) that cover 136 impact regions, with every sample or
+# trajectory: 5 regions from each stratum of income, segments per region and coastal
+# reference membership, a segment that spans 10 regions, and 3 regions without coast
+# length.
 [subset]
-name = "milestone1"
+name = "stratified"
 segments = [
     "seg_00753",
     "seg_00758",

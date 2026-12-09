@@ -27,7 +27,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A job's memory follows the size of its largest task: `task_mem` in the site file, for `adapt` by the regions of a segment.
 - Job sizes by project in the site file, with those of regional-scc on the RCC and its image.
 
+### Changed
+
+- The subset of 304 segments is `stratified`. A subset's name is part of the config hash, so a run folder made under another name takes further steps only from the commit that made it.
+- Shorter docs. What a version reproduces is listed here, under the version.
+
 ## [0.1.0] - 2026-12-01
+
+On cil, with its subset of 304 segments, the inequality project gives the reference results bit for bit: the two input stores of stage 2, fulladapt's costs and optimal case, and glocal's final and views on the 136 impact regions the subset covers in full. Three results differ in their last digit:
+
+- refA, in 71 of 304,000 cells, by one unit in the last place.
+- fulladapt's NPV, at 4 pairs of seg_ir and sample, each on one of those refA cells, by 3e-16 of its value.
+- global's final, in 6 of 117,504,000 cells, by one unit in the last place of float32.
+
+On amd NPV differs in more cells.
 
 ### Added
 
@@ -45,7 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pyciam-hpc run --workers N`: the tasks of a shard N at a time, each in a process with one thread.
 - SLURM array elements of several cores, sized by the nodes of their partition.
 - A wave's arrays shared among several partitions.
-- Subset `milestone1`: 304 whole segments around impact regions of every stratum, with every sample.
+- A subset of 304 whole segments around impact regions of every stratum, with every sample.
 - Inequality image `pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif` in `/project/cil/coastal/pyciam/containers/`, sha256 `24fbd254425309df5ec2a7da3d555e897e484316f59844a2681f123e925d7f74`.
 
 ### Fixed

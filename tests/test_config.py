@@ -58,9 +58,9 @@ def test_layers_in_order():
     over = cfg.resolve("rcc", "inequality", "smoke", ["subset.samples=3"])
     assert over.subset.samples == 3
     # whole segments, each once, with every sample
-    segments = cfg.resolve("rcc", "inequality", subset="milestone1").subset.segments
+    segments = cfg.resolve("rcc", "inequality", subset="stratified").subset.segments
     assert len(segments) == 304 and list(segments) == sorted(set(segments))
-    assert cfg.resolve("rcc", "inequality", subset="milestone1").subset.samples == 0
+    assert cfg.resolve("rcc", "inequality", subset="stratified").subset.samples == 0
 
 
 @pytest.mark.parametrize(
@@ -111,7 +111,7 @@ def test_unknown_layer_names_list_the_known_ones():
     with pytest.raises(ConfigError, match=re.escape("no sites/midway2.toml; known: local, rcc")):
         cfg.resolve("midway2", "inequality")
     with pytest.raises(
-        ConfigError, match=re.escape("no subsets/tiny.toml; known: milestone1, smoke")
+        ConfigError, match=re.escape("no subsets/tiny.toml; known: smoke, smoke-scc, stratified")
     ):
         cfg.resolve("rcc", "inequality", "tiny")
 
@@ -198,8 +198,8 @@ def test_config_is_frozen():
 
 
 def test_later_options_leave_earlier_hashes_alone(tmp_path):
-    # milestone 1 ran with this hash; its run folders take no other
-    assert cfg.resolve("rcc", "inequality", "milestone1").hash[:12] == "907eca2e929f"
+    # a run folder takes one hash, and a subset's name is part of it
+    assert cfg.resolve("rcc", "inequality", "stratified").hash[:12] == "85365f59bcfa"
     assert cfg.resolve("rcc", "inequality").trajectories is None
     regional = cfg.resolve("rcc", "regional-scc")
     assert regional.trajectories.chunk == 1000 and regional.trajectories.elev_slices == 0

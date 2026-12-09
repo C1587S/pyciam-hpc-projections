@@ -9,8 +9,8 @@ seg_var = "seg_ir"
 agg_var = "impact_region"
 mc_dim = "sample"
 
-# pyCIAM names the scenario without climate change ncc_<name>. That scenario is
-# no_vlm_scenario less the store without land motion, which repeats it.
+# pyCIAM names the scenario without climate change ncc_<name>. It is no_vlm_scenario
+# less the same scenario without land motion, inputs.slr_no_vlm.
 [slr]
 name = "ar6"
 no_vlm_scenario = "ssp245_wf_2f"
@@ -21,28 +21,26 @@ sample = 1000
 refa_seg = 500
 optimize_sample = 1000
 
-# The run computes the trajectories of the bin map: each of its pairs of scenario and
-# sample, and the sea level without climate change of each of their samples.
+# The trajectories of the bin map: `chunk` to a task, `batch` to pyCIAM at a time.
 [trajectories]
 chunk = 1000
 batch = 50
-# all elevation slices at once, as pyCIAM's own runs; one at a time takes a quarter of
-# the memory
+# elevation slices at a time, 0 for all; one at a time takes a quarter of the memory
+# and several times as long
 elev_slices = 0
 
-# Segments for which the adapt step also writes the costs of every case and cost type,
-# as float32: 2 GB a region with every trajectory.
+# Segments whose costs of every case and cost type adapt also writes: 2 GB a region
+# with every trajectory.
 [debug]
 segments = []
 
-# Finals are converted from the store's dollars to the output year's with the US GDP
-# implicit price deflator in data/gdpdef.csv.
+# Finals go from the store's dollars to the output year's with data/gdpdef.csv.
 [dollars]
 store_year = 2019
 output_year = 2019
 
-# "store" keeps the input store's vsl: the mortality valuation's EPA value, 10.95 million
-# in 2019 dollars, scaled by impact-region income with elasticity 1.
+# "store" keeps the input store's vsl: the EPA value, 10.95 million 2019 dollars, scaled
+# by impact-region income with elasticity 1.
 [vsl]
 source = "store"
 base = 10_950_000
@@ -75,27 +73,25 @@ national_population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/z
 population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/zarrs/integration-econ-bc39.zarr"
 # the name of each impact region in that store, by the region's number
 region_names = "{cil}/gcp/inequality/coastal/impact_regions_v0.1.parquet"
-# Every sample of each workflow and SSP on a grid of sites, 689 GB. Stage 1 reads the
-# chunk files of the sites nearest to its segments, so a copy needs only those, for as
-# long as stage 1 runs.
+# every sample of each workflow and SSP on a grid of sites; stage 1 reads only the
+# chunk files of its sites
 slr_samples = "{work}/inputs/all-workflows-all-ssps-v0.1.zarr"
 # the samples of workflow 2f under SSP2-4.5 without land motion, on the same grid
 slr_no_vlm = "{work}/inputs/no-vlm-wf_2f-ssp245.zarr"
 
-# Results that exist already and are used as they are; the step that writes each does
-# not run. Keys are step names, as `pyciam-hpc plan` prints them.
+# Results used as they are: the step that writes each does not run. Keys are step
+# names, as `pyciam-hpc plan` prints them.
 [existing]
 "binmap" = "{work}/inputs/slr-bin-map-path.zarr"
 
-# pyCIAM's parameters, as in params.json next to the notebooks of the earlier runs
+# pyCIAM's parameters
 [params]
 capmovefactor = 0.1
 democost = 0.05
 depr = 0
 dr = 0.02
 movefactor = 7.6
-# params.json says 0.3 and 1.7; earlier runs read it with pandas.read_json on x86-64,
-# which scales the digits in double arithmetic and gives these
+# 0.3 and 1.7 as pandas.read_json gives them on x86-64
 pcfixedfrac = 0.30000000000000004
 reactive_retreat_factor = 1
 wall_maintcost = 0.02

@@ -1,6 +1,5 @@
 # For a project with trajectories: two segments on one SLR site that cover an impact
-# region between them, and the trajectories of two years of the bin map. The whole chain
-# in minutes, from five chunk files of the store of samples.
+# region, and the trajectories of two years of the bin map. The whole chain in minutes.
 [subset]
 name = "smoke-scc"
 segments = ["seg_13446", "seg_13447"]

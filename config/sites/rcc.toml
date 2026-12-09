@@ -1,7 +1,7 @@
 # Midway3. A root may use {user} and the other roots.
 name = "rcc"
 
-# Nothing is written under these, whatever the roots say.
+# Nothing is written under these.
 read_only = [
     "{inputs}",
     "{project}/references",
@@ -17,17 +17,16 @@ inputs = "{project}/inputs"
 outputs = "{project}/outputs"
 work = "/scratch/midway3/{user}/pyciam-hpc"
 
-# Steps as SLURM jobs. command runs the package from the clone in the engine's image.
+# Steps as SLURM jobs.
 [slurm]
 account = "cil"
 # times a chain submits a step before it stops
 rounds = 3
-# A job starts from the login environment, not from that of the shell that submits it;
-# the system profile defines module where SLURM could not load even that. The log of
-# each job lists the modules it ran with.
+# a job starts from the login environment; the system profile defines module where
+# that lacks it
 setup = "command -v module > /dev/null || source /etc/profile; module load apptainer; module list"
-# --cleanenv keeps the job's environment out of the image, so the SLURM ids and partition
-# that the execution records keep are passed by name, each when the job has it
+# the package from the clone, in the engine's image; the SLURM ids and partition go in
+# by name, for the records
 command = """\
 apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} \
 --env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 \
@@ -37,12 +36,10 @@ ${SLURM_ARRAY_TASK_ID:+--env SLURM_ARRAY_TASK_ID=$SLURM_ARRAY_TASK_ID} \
 ${SLURM_JOB_PARTITION:+--env SLURM_JOB_PARTITION=$SLURM_JOB_PARTITION} \
 {image} python -u -m pyciam_hpc"""
 
-# A job runs in one partition, with that partition's QOS; the first is the default.
-# A user's jobs may hold `nodes` nodes at once, of node_cores cores and node_mem each,
-# ask for `hours` at most, and be `jobs` submitted at a time (0: any number): the limits
-# of each QOS. node_mem is within the nodes' RealMemory, 257660 MB on cil and 250000 MB
-# on amd; SLURM reads G as 1024 MB. amd has no AVX-512: NPV computed there differs from
-# cil's in its last digits.
+# A job runs in one partition, with its QOS; the first is the default. A user's jobs
+# may hold `nodes` nodes at once, of node_cores cores and node_mem each (within the
+# nodes' RealMemory; G is 1024 MB), ask for `hours` at most, and be `jobs` submitted at
+# a time (0: any number). amd has no AVX-512.
 [slurm.partitions]
 cil = { qos = "cil", nodes = 2, node_cores = 64, node_mem = "245G", hours = 48, jobs = 0 }
 amd = { qos = "amd", nodes = 20, node_cores = 128, node_mem = "244G", hours = 36, jobs = 200 }
@@ -51,13 +48,10 @@ amd = { qos = "amd", nodes = 20, node_cores = 128, node_mem = "244G", hours = 36
 inequality = "{project}/containers/pyciam-hpc-0.1.0.dev0+ge92c6ea-inequality.sif"
 regional-scc = "{work}/containers/pyciam-hpc-0.2.0.dev0+g760690b-regional-scc.sif"
 
-# task_seconds is the time of one task, a store step being one: a job asks for twice
-# its tasks' time plus ten minutes. shards is the size of a step's array; an element runs
-# cpus tasks at once, each in a process with a core and mem of its own. stores is the
-# job that writes a task step's empty stores. The times of refa, calc and optimize are
-# with the cores of both cil nodes busy; a calc task alone takes half. aggregate's time
-# and memory are of a whole store. A task of part of one lays out every seg_ir of the
-# IR store all the same: with 635 of them it took 55 s and 9G.
+# By kind of step. task_seconds is the time of one task, a store step being one, with
+# both cil nodes busy: a job asks for twice its tasks' time plus ten minutes. An array
+# has `shards` elements; each runs `cpus` tasks at once, in processes with a core and
+# mem of their own. stores writes a step's empty stores.
 [slurm.jobs]
 gate = { task_seconds = 300, mem = "4G" }
 stores = { task_seconds = 60, mem = "4G" }
@@ -68,17 +62,9 @@ calc = { task_seconds = 90, mem = "3G", shards = 64, cpus = 16 }
 optimize = { task_seconds = 5, mem = "2G", shards = 16, cpus = 16 }
 aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
 
-# The steps regional-scc has of its own, or that take another time there. A refa task is
-# the segments of a chunk under the median of every sample of the sea level without
-# climate change: one of 304 segments took 23 s and 1.7G. An adapt task weighs its
-# regions by its trajectories, in thousands: task_seconds is for one region
-# with a thousand trajectories, the cores of both cil nodes busy; alone it takes half.
-# Its size is the regions of its segment: a process takes mem and task_mem for each
-# region of the largest segment left. With every trajectory in one task and two
-# scenarios written from it, a segment of five regions peaked at 2.3G and one of ten at
-# 3.8G. The shards give a segment an element of its own where they can, so that a long
-# one does not wait behind others. An aggregate task is eight regions and a percapita
-# task a hundred, with every trajectory.
+# What the steps of regional-scc take instead. adapt's task_seconds is for one region
+# with a thousand trajectories, and a process takes task_mem more for each region of
+# the largest segment. Its shards give most segments an element of their own.
 [slurm.projects.regional-scc]
 refa = { task_seconds = 60, mem = "4G", cpus = 16 }
 adapt = { task_seconds = 72, mem = "2G", task_mem = "300M", shards = 256 }

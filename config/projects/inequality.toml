@@ -20,14 +20,13 @@ sample = 100
 refa_seg = 15
 optimize_sample = 500
 
-# Finals are converted from the store's dollars to the output year's with the US GDP
-# implicit price deflator in data/gdpdef.csv.
+# Finals go from the store's dollars to the output year's with data/gdpdef.csv.
 [dollars]
 store_year = 2019
 output_year = 2019
 
-# "store" keeps the input store's vsl: the mortality valuation's EPA value, 10.95 million
-# in 2019 dollars, scaled by impact-region income with elasticity 1.
+# "store" keeps the input store's vsl: the EPA value, 10.95 million 2019 dollars, scaled
+# by impact-region income with elasticity 1.
 [vsl]
 source = "store"
 base = 10_950_000
@@ -49,21 +48,20 @@ surge_lookup_seg_ir = "{inputs}/legacy/surge-lookup/surge-lookup-seg-ir.zarr"
 # its gadmids leave out the ~1,500 inland-water regions
 coastal_gadmids = "{cil}/gcp/inequality/coastal/pyCIAM_outputs_inequality_1000_ssp234.zarr"
 
-# Results that exist already and are used as they are; the step that writes each does
-# not run. Keys are step names, as `pyciam-hpc plan` prints them.
+# Results used as they are: the step that writes each does not run. Keys are step
+# names, as `pyciam-hpc plan` prints them.
 [existing]
 "slr" = "{project}/references/inequality/legacy-2026-10/slr/ar6-tlim-1000samples.zarr"
 "slr:climate-global" = "{project}/references/inequality/legacy-2026-10/slr/ar6-tlim-1000samples-globalclimate.zarr"
 
-# pyCIAM's parameters, as in params.json on the checks branch
+# pyCIAM's parameters
 [params]
 capmovefactor = 0.1
 democost = 0.05
 depr = 0
 dr = 0.02
 movefactor = 7.6
-# params.json says 0.3 and 1.7; earlier runs read it with pandas.read_json on x86-64,
-# which scales the digits in double arithmetic and gives these
+# 0.3 and 1.7 as pandas.read_json gives them on x86-64
 pcfixedfrac = 0.30000000000000004
 reactive_retreat_factor = 1
 wall_maintcost = 0.02
