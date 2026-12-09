@@ -368,7 +368,12 @@ def test_an_array_runs_at_once_what_fits_the_nodes_of_its_partition(run, model, 
     ("overrides", "message"),
     [
         # the wave's gate, stores job and three elements
-        (["site.slurm.partitions.cil.jobs=4"], "or they take no more jobs"),
+        (
+            ["site.slurm.partitions.cil.jobs=4"],
+            "an array of 3 elements, each a job, and 2 more fit in cil, where a user may have 4 sub",
+        ),
+        (["site.slurm.partitions.cil.jobs=4"], "Give the step 2 shards or fewer, or name another"),
+        (["site.slurm.partitions.cil.jobs=1"], " stores: no more jobs fit in cil, where a user"),
         (['site.slurm.jobs.calc.mem="100G"'], "a job of 1 cores, 100G and 0-00:14:00 fits no"),
         (
             ["site.slurm.partitions.cil.hours=1", "site.slurm.jobs.calc.task_seconds=3000"],
@@ -382,8 +387,24 @@ def test_a_wave_stays_within_what_its_partition_takes(run, model, capsys, overri
     sets = [x for override in overrides for x in ("--set", override)]
     assert jobs("--chain", "c1", *sets) == 2
     err = capsys.readouterr().err
-    assert f"pyciam-hpc: {CALC}: a job of " in err and message in err
+    assert f"pyciam-hpc: {CALC}" in err and message in err
     assert not paths.slurm.exists()
+
+
+def test_a_wave_names_the_arrays_that_may_not_fit_later(run, model, capsys):
+    run()
+    # optimize has 500 shards; how many have tasks is known once stage 4 has run
+    assert jobs("--chain", "c1", "--partition", "amd") == 0
+    out = capsys.readouterr().out
+    step = CALC.replace("calc", "optimize")
+    assert (
+        f"note: {step} may be an array of 500 elements, each a job, and a user may have 6 "
+        "submitted at a time in amd\n"
+    ) in out
+    assert out.count("note: ") == 1
+    # cil takes any number
+    assert jobs("--chain", "c2") == 0
+    assert "note: " not in capsys.readouterr().out
 
 
 def test_several_partitions_share_the_arrays_of_a_wave(run, model, capsys):
@@ -434,7 +455,9 @@ def test_several_partitions_share_the_arrays_of_a_wave(run, model, capsys):
     assert capsys.readouterr().out.count("3 of 3 shards: 3 on amd\n") == 2
     # amd alone does not take the wave: its gate, two stores jobs and six elements
     assert jobs("--chain", "c4", "--partition", "amd", scenarios=both) == 2
-    assert "or they take no more jobs" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "an array of 3 elements, each a job, and no more fit in amd, where a user may" in err
+    assert "have 6 submitted at a time. Name another partition as well" in err
     assert not (paths.slurm / "c4").exists()
 
 
@@ -557,7 +580,10 @@ def test_slurm_settings_are_checked(override, message):
 def test_a_project_takes_its_own_job_sizes():
     regional = cfg.resolve("rcc", "regional-scc")
     sizes = slurm._settings(regional).jobs
-    assert (sizes["adapt"].shards, sizes["adapt"].cpus) == (256, 1)
+    assert (sizes["adapt"].shards, sizes["adapt"].cpus) == (190, 1)
+    # an array with its stores job and the gate is within the jobs amd takes from a user
+    most = regional.site.slurm.partitions["amd"].jobs
+    assert all(job.shards + 2 <= most for job in sizes.values())
     # its memory follows the regions of the largest segment
     assert sizes["adapt"].task_mem and not regional.site.slurm.jobs["calc"].task_mem
     assert sizes["aggregate"].mem == "4G" and {"percapita", "combine", "gmsl"} <= set(sizes)

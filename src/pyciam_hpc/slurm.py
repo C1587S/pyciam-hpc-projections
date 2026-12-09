@@ -212,11 +212,28 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     (wave / "submit.sh").write_text("\n".join(submit) + "\n")
     if waiting:
         lines.append(f"waiting: {', '.join(waiting)}")
+    lines += _crowded(plan, waiting, slurm, names)
     if spared:
         lines.append(f"not made, only existing results read them: {', '.join(spared)}")
     for line in [*lines, f"submit with:\n  bash {wave / 'submit.sh'}"]:
         log(line)
     return wave / "submit.sh"
+
+
+def _crowded(plan, waiting, slurm, names):
+    """Lines for a wave's listing: the waiting steps whose array, with its stores job and
+    the gate, may be more jobs than a user may have in the partitions. How many of a
+    step's shards have tasks is known when it is ready, and it is refused then."""
+    limits = [slurm.partitions[name].jobs for name in names]
+    if not all(limits):
+        return []
+    kinds = {step.name: step.kind for step in plan}
+    return [
+        f"note: {name} may be an array of {slurm.jobs[kinds[name]].shards} elements, each a "
+        f"job, and a user may have {sum(limits)} submitted at a time in {', '.join(names)}"
+        for name in waiting
+        if kinds[name] in slurm.jobs and slurm.jobs[kinds[name]].shards + 2 > sum(limits)
+    ]
 
 
 def _settings(config):
@@ -303,16 +320,35 @@ class _Room:
         per_node = megabytes(part.node_mem) // (cpus * megabytes(mem))
         return part.nodes * min(part.node_cores // cpus, per_node)
 
-    def _open(self, name, job, cpus, length):
-        """at_once, or 0 for a partition that gives less time or takes no more jobs."""
+    def _fit(self, name, job, cpus, length):
+        """at_once, or 0 for a partition whose nodes or hours do not take the job."""
         within = seconds(job, length) <= self.partitions[name].hours * 3600
-        return self.at_once(name, cpus, job.mem) if within and self.jobs[name] >= 1 else 0
+        return self.at_once(name, cpus, job.mem) if within else 0
 
-    def _refuse(self, label, job, cpus, length):
+    def _open(self, name, job, cpus, length):
+        """_fit, or 0 for a partition that takes no more jobs."""
+        return self._fit(name, job, cpus, length) if self.jobs[name] >= 1 else 0
+
+    def _refuse(self, label, job, cpus, length, elements=0):
+        """Why no partition takes a job, or an array of so many elements."""
+        fit = [name for name in self.partitions if self._fit(name, job, cpus, length)]
+        if not fit:
+            return ConfigError(
+                f"{label}: a job of {cpus} cores, {memory(job.mem, cpus)} and "
+                f"{limit(seconds(job, length))} fits no node or time limit of "
+                f"{', '.join(self.partitions)}"
+            )
+        # the nodes and hours take it: what is short is the jobs a user may have there
+        most = sum(self.partitions[name].jobs for name in fit)
+        room = int(sum(self.jobs[name] for name in fit))
+        where = f"{', '.join(fit)}, where a user may have {most} submitted at a time"
+        if not elements:
+            return ConfigError(f"{label}: no more jobs fit in {where}")
+        fits = f"{room} more fit" if room else "no more fit"
+        advice = f"Give the step {room} shards or fewer, or name" if room else "Name"
         return ConfigError(
-            f"{label}: a job of {cpus} cores, {memory(job.mem, cpus)} and "
-            f"{limit(seconds(job, length))} fits no node or time limit of "
-            f"{', '.join(self.partitions)}, or they take no more jobs"
+            f"{label}: an array of {elements} elements, each a job, and {fits} in {where}. "
+            f"{advice} another partition as well"
         )
 
     def single(self, label, job):
@@ -327,17 +363,19 @@ class _Room:
         """An array's elements by partition, as [(partition, elements)]. Each goes where it
         waits for the fewest rounds of elements, the earlier partition on a tie, so the
         first partitions fill before the others."""
+        fit = [name for name in self.partitions if self._fit(name, job, cpus, length)]
+        # the whole array or none of it: the elements left out would wait for another wave
+        if sum(self.jobs[name] for name in fit) < len(elements):
+            raise self._refuse(label, job, cpus, length, len(elements))
         shared = collections.defaultdict(list)
         for element in elements:
             best = None
-            for name in self.partitions:
+            for name in fit:
                 at_once = self._open(name, job, cpus, length)
                 if at_once:
                     rounds = self.rounds[name] + Fraction(1, at_once)
                     if best is None or math.ceil(rounds) < math.ceil(best[1]):
                         best = (name, rounds)
-            if best is None:
-                raise self._refuse(label, job, cpus, length)
             name, self.rounds[name] = best
             self.jobs[name] -= 1
             shared[name].append(element)

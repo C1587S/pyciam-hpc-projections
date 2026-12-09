@@ -64,10 +64,11 @@ aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
 
 # What the steps of regional-scc take instead. adapt's task_seconds is for one region
 # with a thousand trajectories, and a process takes task_mem more for each region of
-# the largest segment. Its shards give most segments an element of their own.
+# the largest segment. Its array, with the two other jobs of its wave, fits the jobs
+# amd takes.
 [slurm.projects.regional-scc]
 refa = { task_seconds = 60, mem = "4G", cpus = 16 }
-adapt = { task_seconds = 72, mem = "2G", task_mem = "300M", shards = 256 }
+adapt = { task_seconds = 72, mem = "2G", task_mem = "300M", shards = 190 }
 aggregate = { task_seconds = 60, mem = "4G", shards = 16 }
 percapita = { task_seconds = 120, mem = "4G", shards = 8 }
 combine = { task_seconds = 300, mem = "4G" }

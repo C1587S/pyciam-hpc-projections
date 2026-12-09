@@ -32,6 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The subset of 304 segments is `stratified`. A subset's name is part of the config hash, so a run folder made under another name takes further steps only from the commit that made it.
 - Shorter docs. What a version reproduces is listed here, under the version.
 
+### Fixed
+
+- `jobs` says when an array has more elements than its partitions take from a user at a time, and names the steps that may when a chain starts. On the RCC `adapt` has 190 shards, which amd takes.
+
 ## [0.1.0] - 2026-12-01
 
 On cil, with its subset of 304 segments, the inequality project gives the reference results bit for bit: the two input stores of stage 2, fulladapt's costs and optimal case, and glocal's final and views on the 136 impact regions the subset covers in full. Three results differ in their last digit:

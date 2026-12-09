@@ -82,7 +82,7 @@ python -m pyciam_hpc jobs --site rcc --project inequality --partition cil,amd
 - One chain at a time per run folder. Each wave folder keeps its scripts and job ids (`jobs.txt`); logs go to `<run>/logs/<chain>/`.
 - A job does not take the environment of the shell that submits it (`--export=NONE`), and the package runs in the image with `--cleanenv`.
 
-`--partition` takes one partition or several, as in `cil,amd`; the site's first is the default. A job runs in one partition, with its QOS. With several, the first takes the single jobs, and the elements of an array go to the first partition that runs them at once, so cil fills before amd. `jobs` refuses a wave the partitions do not take.
+`--partition` takes one partition or several, as in `cil,amd`; the site's first is the default. A job runs in one partition, with its QOS. With several, the first takes the single jobs, and the elements of an array go to the first partition that runs them at once, so cil fills before amd. `jobs` refuses a wave the partitions do not take; an array element counts as one of the `jobs` a user may have submitted.
 
 The site file sets:
 
