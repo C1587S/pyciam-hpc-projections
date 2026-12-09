@@ -148,7 +148,7 @@ optimize = {{ task_seconds = 15, mem = "4G", shards = 500 }}
 aggregate = {{ task_seconds = 900, mem = "32G", cpus = 2 }}
 
 [slurm.projects.regional-scc]
-adapt = {{ task_seconds = 7, mem = "4G", shards = 3 }}
+adapt = {{ task_seconds = 7, mem = "1G", task_mem = "500M", shards = 3 }}
 aggregate = {{ task_seconds = 60, mem = "4G" }}
 percapita = {{ task_seconds = 120, mem = "4G" }}
 combine = {{ task_seconds = 300, mem = "4G" }}

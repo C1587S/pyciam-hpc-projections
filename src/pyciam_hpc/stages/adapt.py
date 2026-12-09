@@ -198,6 +198,11 @@ class Adapt(stages.TaskStep):
         regions, pairs = task.region[self.seg_var], task.region["scen_mc"]
         return (regions.stop - regions.start) * (pairs.stop - pairs.start) / 1000
 
+    def size(self, task):
+        """A task's regions: it holds the costs of each until it writes them."""
+        regions = task.region[self.seg_var]
+        return regions.stop - regions.start
+
     def _variant(self, scenario, discount):
         """How a scenario of the step reads the costs by case."""
         from pyCIAM.constants import COSTTYPES

@@ -37,7 +37,8 @@ class Work:
     """What is left of a step: its unfinished tasks, the elements of its array of n shards
     that own them, and the most tasks one element has. A store step is one task. Where
     tasks differ in length, load is the most the tasks of one element weigh together and
-    heaviest the most one task does."""
+    heaviest the most one task does; where they differ in size, largest is the most one
+    holds."""
 
     step: Step
     left: int
@@ -48,6 +49,7 @@ class Work:
     stores: bool = False
     load: float = 1
     heaviest: float = 1
+    largest: float = 0
 
     def length(self, cpus):
         """The time of an element whose tasks run `cpus` at once, in tasks of weight one:
@@ -121,12 +123,13 @@ def _work(runner, shards):
     if not left:
         return None
     n = min(shards, grid.columns)
-    owners, load, heaviest = collections.Counter(), collections.Counter(), 0
+    owners, load, heaviest, largest = collections.Counter(), collections.Counter(), 0, 0
     for task in left:
         owner, weight = grid.owner(task, n), runner.weight(task)
         owners[owner] += 1
         load[owner] += weight
         heaviest = max(heaviest, weight)
+        largest = max(largest, runner.size(task))
     return Work(
         step,
         len(left),
@@ -137,6 +140,7 @@ def _work(runner, shards):
         stores,
         max(load.values()),
         heaviest,
+        largest,
     )
 
 
@@ -177,7 +181,8 @@ def write_wave(config, paths, layers, partition=None, chain=None, log=print):
     scripts, lines = {}, [f"chain {chain}, wave {len(waves) + 1}, partition {','.join(names)}:"]
     submit = ["#!/bin/bash", "set -euo pipefail", f"cd {shlex.quote(str(wave))}", "ids=()"]
     for work in ready:
-        job, name, after = slurm.jobs[work.step.kind], shlex.quote(work.step.name), ""
+        job = fitted(slurm.jobs[work.step.kind], work)
+        name, after = shlex.quote(work.step.name), ""
         if work.stores:
             part = room.single(f"{work.step.name} stores", slurm.jobs["stores"])
             scripts[f"{work.file}.stores.sbatch"] = render.step(work, part, stores=True)
@@ -244,6 +249,16 @@ def memory(mem, cpus):
 
 def megabytes(mem):
     return int(mem[:-1]) * (1024 if mem[-1] == "G" else 1)
+
+
+def fitted(job, work):
+    """A step's job with the memory of the largest task it has left: mem, and task_mem
+    for each unit of that task's size. An array asks for one memory, so every element
+    takes that of the largest."""
+    if not (job.task_mem and work.largest):
+        return job
+    more = math.ceil(megabytes(job.task_mem) * work.largest)
+    return dataclasses.replace(job, mem=f"{megabytes(job.mem) + more}M", task_mem=None)
 
 
 def seconds(job, length=1):
@@ -382,7 +397,7 @@ class _Render:
     def step(self, work, partition, elements=(), at_once=0, stores=False):
         """The script of a step's job in a partition: the one that writes its stores, the
         job of a store step, or the array of the given elements, at_once at a time."""
-        job = self.slurm.jobs[work.step.kind]
+        job = fitted(self.slurm.jobs[work.step.kind], work)
         run = f"{self.command} run {self.layers} {shlex.quote(work.step.name)}"
         if stores:
             log, job = f"{work.file}.stores-%j.out", self.slurm.jobs["stores"]

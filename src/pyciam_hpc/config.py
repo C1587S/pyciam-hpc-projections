@@ -51,12 +51,14 @@ class Roots:
 class Job:
     """What a step's jobs ask for. task_seconds is the time of one task, a store step being
     one task; shards is the size of a task step's array; cpus is the tasks an element runs
-    at once, each in a process with a core and mem of its own."""
+    at once, each in a process with a core and mem of its own. Where the tasks of a step
+    differ in size, a process takes task_mem more for each unit of the largest's."""
 
     task_seconds: int
     mem: str
     shards: int = 1
     cpus: int = 1
+    task_mem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -316,6 +318,8 @@ def _check_slurm(slurm):
                 raise ConfigError(f"{where}: task_seconds, shards and cpus must be positive")
             if not MEMORY.fullmatch(job.mem):
                 raise ConfigError(f"{where}.mem = {job.mem!r} is not like 4G or 500M")
+            if job.task_mem is not None and not MEMORY.fullmatch(job.task_mem):
+                raise ConfigError(f"{where}.task_mem = {job.task_mem!r} is not like 4G or 500M")
 
 
 def _scenarios(texts, project, config_dir):

@@ -316,6 +316,8 @@ def test_a_task_decides_a_whole_segment_and_keeps_two_cases(staged, engine):
     # what its time follows: its two regions by its four trajectories, in thousands
     assert runner.weight(second) == 2 * 4 / 1000
     assert runner.weight(grid.task((0, 2))) == 1 * 1 / 1000
+    # and what its memory follows: its regions
+    assert (runner.size(second), runner.size(grid.task((0, 2)))) == (2, 1)
     stages.run_tasks(runner, [second], log=lambda line: None)
     assert len(runner.unfinished()) == 11
     finish(runner)
@@ -816,5 +818,7 @@ def test_a_chain_runs_every_step_of_a_project_with_trajectories(peopled, engine,
     wave = first_wave(paths).parent.parent / "wave-03"
     text = (wave / f"adapt_{local}.sbatch").read_text()
     assert f"#SBATCH --time={slurm.limit(600 + 2 * 1 * 7)}\n" in text
+    # and for the memory of the segment of two regions, in every element
+    assert f"#SBATCH --mem={1024 + 2 * 500}M\n" in text
     # three shards, two at once on the node's two cores
     assert "#SBATCH --array=0-2%2\n" in text

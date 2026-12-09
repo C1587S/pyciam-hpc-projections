@@ -71,13 +71,14 @@ aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
 # The steps regional-scc has of its own, or that take another time there. An adapt task
 # weighs its regions by its trajectories, in thousands: task_seconds is for one region
 # with a thousand trajectories, the cores of both cil nodes busy; alone it takes half.
-# Its memory covers a segment of ten regions with every trajectory and two scenarios
-# written from it; a region more takes 68M a scenario. The shards give a segment an
-# element of its own where they can, so that a long one does not wait behind others.
-# An aggregate task is eight regions and a percapita task a hundred, with every
-# trajectory.
+# Its size is the regions of its segment: a process takes mem and task_mem for each
+# region of the largest segment left. With every trajectory in one task and two
+# scenarios written from it, a segment of five regions peaked at 2.3G and one of ten at
+# 3.8G. The shards give a segment an element of its own where they can, so that a long
+# one does not wait behind others. An aggregate task is eight regions and a percapita
+# task a hundred, with every trajectory.
 [slurm.projects.regional-scc]
-adapt = { task_seconds = 72, mem = "4G", shards = 256 }
+adapt = { task_seconds = 72, mem = "2G", task_mem = "300M", shards = 256 }
 aggregate = { task_seconds = 60, mem = "4G", shards = 16 }
 percapita = { task_seconds = 120, mem = "4G", shards = 8 }
 combine = { task_seconds = 300, mem = "4G" }

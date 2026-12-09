@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `gmsl`: the global mean sea level of each bin, beside the per-capita results.
 - `jobs` leaves out a step that only existing results read.
 - A job's time follows the weight of its tasks where they differ in length, as those of `adapt` do.
+- A job's memory follows the size of its largest task: `task_mem` in the site file, for `adapt` by the regions of a segment.
 - Job sizes by project in the site file, with those of regional-scc on the RCC and its image.
 
 ## [0.1.0] - 2026-12-01

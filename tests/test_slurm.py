@@ -213,6 +213,40 @@ def test_a_job_asks_for_the_time_of_its_heaviest_element(run, model, monkeypatch
     assert f"#SBATCH --time={slurm.limit(600 + 2 * 5 * 120)}\n" in text
 
 
+def test_a_job_asks_for_the_memory_of_its_largest_task(run, model, monkeypatch, capsys):
+    job = cfg.Job(72, "2G", task_mem="300M")
+    assert slurm.fitted(job, slurm.Work(None, 3, 3, largest=10)).mem == "5048M"
+    # a step whose tasks hold nothing more, and a site that gives no task_mem
+    assert slurm.fitted(job, slurm.Work(None, 3, 3)) == job
+    assert slurm.fitted(cfg.Job(72, "2G"), slurm.Work(None, 3, 3, largest=10)).mem == "2G"
+    paths = run()
+    for kind in ("sliiders", "sliiders-seg"):
+        assert cli.main(["run", *layers(), f"{kind}:income-local"]) == 0
+    # refA has two tasks for each of its two shards; one of them holds three times more
+    large = stages.load(paths.config, paths, paths.step("refa:income-local")).grid().tasks()[0]
+    monkeypatch.setattr(
+        stages.TaskStep, "size", lambda self, task: 3 if task.index == large.index else 1
+    )
+    assert jobs("--chain", "c1") == 0
+    script = "refa_income-local.sbatch"
+    assert "#SBATCH --mem=4G\n" in (paths.slurm / "c1" / "wave-01" / script).read_text()
+    # every element asks for it, each of its processes
+    more = 'site.slurm.jobs.refa={task_seconds=120, mem="2G", task_mem="300M", shards=2, cpus=2}'
+    assert jobs("--chain", "c2", "--set", more) == 0
+    text = (paths.slurm / "c2" / "wave-01" / script).read_text()
+    assert f"#SBATCH --cpus-per-task=2\n#SBATCH --mem={2 * (2048 + 3 * 300)}M\n" in text
+    # and the node runs at once the elements whose memory it holds
+    one = 'site.slurm.jobs.refa={task_seconds=120, mem="2G", task_mem="12G", shards=2}'
+    assert jobs("--chain", "c3", "--set", one) == 0
+    text = (paths.slurm / "c3" / "wave-01" / script).read_text()
+    # 38G of the node's 64G
+    assert f"#SBATCH --mem={2048 + 3 * 12288}M\n" in text and "#SBATCH --array=0-1%1\n" in text
+    capsys.readouterr()
+    none = 'site.slurm.jobs.refa={task_seconds=120, mem="2G", task_mem="30G", shards=2}'
+    assert jobs("--chain", "c4", "--set", none) == 2
+    assert f"a job of 1 cores, {2048 + 3 * 30720}M and" in capsys.readouterr().err
+
+
 def layers(scenarios=("fulladapt",)):
     argv = ["--site", "test", "--project", "inequality", "--scenarios", *scenarios]
     for override in OVERRIDES:
@@ -502,6 +536,10 @@ def test_jobs_refuses_what_the_site_does_not_have(run, capsys):
     ("override", "message"),
     [
         ('site.slurm.jobs.calc.mem="4GB"', "mem = '4GB' is not like 4G or 500M"),
+        (
+            'site.slurm.projects.regional-scc.adapt.task_mem="0M"',
+            "adapt.task_mem = '0M' is not like 4G or 500M",
+        ),
         ("site.slurm.jobs.calc.shards=0", "task_seconds, shards and cpus must be positive"),
         ("site.slurm.jobs.calc.cpus=0", "task_seconds, shards and cpus must be positive"),
         ("site.slurm.rounds=0", "rounds must be positive"),
@@ -520,6 +558,8 @@ def test_a_project_takes_its_own_job_sizes():
     regional = cfg.resolve("rcc", "regional-scc")
     sizes = slurm._settings(regional).jobs
     assert (sizes["adapt"].shards, sizes["adapt"].cpus) == (256, 1)
+    # its memory follows the regions of the largest segment
+    assert sizes["adapt"].task_mem and not regional.site.slurm.jobs["calc"].task_mem
     assert sizes["aggregate"].mem == "4G" and {"percapita", "combine", "gmsl"} <= set(sizes)
     # the steps both projects run the same way keep one size
     assert sizes["sliiders"] == regional.site.slurm.jobs["sliiders"]

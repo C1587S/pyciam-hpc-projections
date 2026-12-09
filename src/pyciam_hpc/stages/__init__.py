@@ -91,6 +91,10 @@ class TaskStep:
         """How long a task takes, in tasks of the length the site's task_seconds gives."""
         return 1
 
+    def size(self, task):
+        """What a task holds in memory on top of the site's mem, in units of its task_mem."""
+        return 0
+
     def shard(self, k, n):
         """The unfinished tasks of shard k of n."""
         return self.unfinished(self.grid().shard(k, n))
