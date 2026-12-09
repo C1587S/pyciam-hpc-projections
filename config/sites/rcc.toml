@@ -68,8 +68,10 @@ calc = { task_seconds = 90, mem = "3G", shards = 64, cpus = 16 }
 optimize = { task_seconds = 5, mem = "2G", shards = 16, cpus = 16 }
 aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
 
-# The steps regional-scc has of its own, or that take another time there. An adapt task
-# weighs its regions by its trajectories, in thousands: task_seconds is for one region
+# The steps regional-scc has of its own, or that take another time there. A refa task is
+# the segments of a chunk under the median of every sample of the sea level without
+# climate change: one of 304 segments took 23 s and 1.7G. An adapt task weighs its
+# regions by its trajectories, in thousands: task_seconds is for one region
 # with a thousand trajectories, the cores of both cil nodes busy; alone it takes half.
 # Its size is the regions of its segment: a process takes mem and task_mem for each
 # region of the largest segment left. With every trajectory in one task and two
@@ -78,6 +80,7 @@ aggregate = { task_seconds = 460, mem = "32G", shards = 10 }
 # one does not wait behind others. An aggregate task is eight regions and a percapita
 # task a hundred, with every trajectory.
 [slurm.projects.regional-scc]
+refa = { task_seconds = 60, mem = "4G", cpus = 16 }
 adapt = { task_seconds = 72, mem = "2G", task_mem = "300M", shards = 256 }
 aggregate = { task_seconds = 60, mem = "4G", shards = 16 }
 percapita = { task_seconds = 120, mem = "4G", shards = 8 }

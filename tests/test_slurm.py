@@ -565,6 +565,7 @@ def test_a_project_takes_its_own_job_sizes():
     assert sizes["sliiders"] == regional.site.slurm.jobs["sliiders"]
     other = slurm._settings(cfg.resolve("rcc", "inequality")).jobs
     assert other["aggregate"].mem == "32G" and "adapt" not in other
+    assert (sizes["refa"].mem, other["refa"].mem) == ("4G", "2G")
     assert regional.site.slurm.images["regional-scc"].endswith("-regional-scc.sif")
     wrong = "site.slurm.projects.regional-scc.adapt.shards=0"
     with pytest.raises(ConfigError, match=r"projects\.regional-scc\.adapt: task_seconds, shards"):
