@@ -22,6 +22,7 @@ from pyciam_hpc import deflator, stages
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
 from pyciam_hpc.probe import probe
+from pyciam_hpc.stages import inputs
 from pyciam_hpc.stages.aggregate import by_group
 
 
@@ -126,6 +127,41 @@ def test_national_weights_are_the_2010_population_of_each_country(regional, tmp_
     )
     with pytest.raises(ConfigError, match="has no population for FRA"):
         runner.dataset()
+
+
+def test_national_weights_are_added_one_after_another(tmp_path):
+    # in float32 a one added to 2**24 is lost and sixteen ones added before it are not, so
+    # each sum below has this value in the order of the store and another in any other
+    big, ones = 2.0**24, [1.0] * 16
+    small = [f"C{k:02d}" for k in range(16)]
+    regions = [x for pair in zip([big, *ones], [*ones, big], strict=True) for x in pair]
+    names = [f"{'AAA' if k % 2 == 0 else 'BBB'}.{k}" for k in range(len(regions))]
+    population = xr.Dataset(
+        {"pop": (("ssp", "region", "model", "year"), np.zeros((1, 34 + 16, 1, 1), "float32"))},
+        coords={
+            "ssp": ["SSP2"],
+            "region": np.array(names + [f"{c}.1" for c in small], dtype=object),
+            "model": np.array(["IIASA GDP"], dtype=object),
+            "year": [2010],
+        },
+    )
+    population.pop[0, :, 0, 0] = regions + [1.0] * 16
+    population.to_zarr(tmp_path / "population.zarr", zarr_format=2)
+    countries = ["BBB", "AAA", *small]
+    weights = inputs.national_population(tmp_path / "population.zarr", countries)
+    assert weights.dtype == "float32"
+    assert list(weights.values[:2]) == [big + 16, big]
+
+    # BBB holds no rho under the second SSP, so its weight is not in that total
+    rho = np.empty((len(countries), 15, 2))
+    rho[0], rho[1], rho[2:] = 0.25, 0.5, 0.125
+    rho[0, :, 1] = np.nan
+    coords = {"country": np.array(countries, dtype=object), "year": range(2000, 2015)}
+    ds = xr.Dataset({"rho": (("country", "year", "ssp"), rho)}, coords=coords)
+    mean = inputs.global_rho(ds, "national_pop_ssp2_iiasa_2010", tmp_path / "population.zarr")
+    both = 0.25 * (big + 16) + 0.5 * big + 0.125 * 16
+    one = 0.5 * big + 0.125 * 16
+    np.testing.assert_array_equal(mean.values, [both / (2 * big + 16), one / big])
 
 
 def test_global_income_store_has_one_rho(run):

@@ -112,6 +112,6 @@ Where results may differ in their last digits:
 
 - NumPy's `pow`, `exp` and `log` differ in the last digit between CPUs with and without AVX-512, so NPV computed on amd differs from cil's in its last digits. Costs are the same unless that decides between two cases of equal NPV.
 - SciPy 1.18.0 interpolates sea level between the years of the SLR store as a weighted mean of the two years. Under `y_lo + slope * (x - x_lo)` refA differs by one unit in the last place in a few cells.
-- A float32 sum depends on the order of its terms, which is why stage 6 fixes it.
+- A float32 sum depends on the order of its terms. Stage 6 fixes it for the seg_ir of a region, and stage 2 for the national population weights of the global rho: regions, then countries, one after another.
 
 The CHANGELOG lists what each version reproduces.

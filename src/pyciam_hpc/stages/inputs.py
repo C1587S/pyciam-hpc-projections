@@ -1,5 +1,6 @@
 """Stage 2: the SLIIDERS stores pyCIAM reads, one per income, and their collapse to segments."""
 
+import numpy as np
 import xarray as xr
 
 from pyciam_hpc import registry
@@ -21,13 +22,22 @@ def exposed(ds):
     return ds[name]
 
 
+def in_turn(values, axis):
+    """The sum along an axis, each value added to the sum of those before it. A float32 sum
+    depends on the order of its terms, and this order is the same with any library or CPU."""
+    return np.take(np.add.accumulate(values, axis=axis), -1, axis=axis)
+
+
 def national_population(path, countries):
     """Population by country in 2010, SSP2 of IIASA: impact regions summed by the country
-    their names start with."""
+    their names start with, one after another in the store's order."""
     pop = xr.open_zarr(str(path), chunks=None)["pop"]
     pop = pop.sel(ssp="SSP2", model="IIASA GDP", year=2010, drop=True).load()
     country = pop.region.astype(str).str.split("part", sep=".").isel(part=0)
-    by_country = pop.groupby(country).sum().rename(region="country")
+    names, place = np.unique(country.values, return_inverse=True)
+    people = np.zeros(len(names), dtype=pop.dtype)
+    np.add.at(people, place, pop.fillna(0).values)
+    by_country = xr.DataArray(people, dims="country", coords={"country": names})
     # Sint Maarten, under the code some versions of GADM give it
     by_country["country"] = by_country.country.str.replace("SMX", "SXM")
     missing = sorted(set(countries) - set(by_country.country.values))
@@ -40,7 +50,10 @@ def global_rho(ds, weights, population=None):
     """rho averaged over 2000-2014, then across countries with population weights."""
     rho = ds.rho.sel(year=RHO_YEARS).mean("year")
     if weights == "national_pop_ssp2_iiasa_2010":
-        return rho.weighted(national_population(population, ds.country.values)).mean("country")
+        people = national_population(population, ds.country.values)
+        # the weights of the countries that hold a rho, in the precision of the store
+        total = people.where(rho.notnull(), 0).reduce(in_turn, "country")
+        return (rho.fillna(0) * people).reduce(in_turn, "country") / total.where(total != 0)
     if weights != "coastal_pop_2014":
         raise ConfigError(f"weights={weights}: the stages do not support it")
     # observed population below 20 m, by country; countries without a segment get no weight
