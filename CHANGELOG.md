@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stage 2 with either engine, and `just test-engine` to run the tests with the other one.
 - Global rho weighted by national population: weights `national_pop_ssp2_iiasa_2010`, added in float32 one region, then one country, after another.
 - Stage 3 with the regional-scc engine: one refA per segment, under the median sea level without climate change. A scenario may have its own refA.
-- Projects whose trajectories a GMSL bin map selects, with stages 4 and 5 in one step, `adapt`, in tasks of whole segments. Config tables added from here on leave the hash of a config that does not set them as it was.
+- Projects whose trajectories a GMSL bin map selects, with stages 4 and 5 in one step, `adapt`, in tasks of whole segments. The least-cost case is that of the segment's NPV, its regions added one after another in float32. Config tables added from here on leave the hash of a config that does not set them as it was.
 - Scenarios with `income = own_2000_2014` and `method = rescale`, written by the task that computes the costs they start from.
 - `debug.segments`: segments whose costs of every case and cost type `adapt` also writes.
 - Stage 6 with the regional-scc engine: the regions a run covers in full, their seg_ir added one after another.

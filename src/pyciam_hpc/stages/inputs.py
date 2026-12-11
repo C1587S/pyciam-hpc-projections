@@ -5,7 +5,7 @@ import xarray as xr
 
 from pyciam_hpc import registry
 from pyciam_hpc.config import ConfigError
-from pyciam_hpc.stages import StoreStep
+from pyciam_hpc.stages import StoreStep, in_turn
 
 ENGINES = ("inequality", "regional-scc")
 
@@ -20,12 +20,6 @@ def exposed(ds):
     """The population cross-section of the store, whatever year names it."""
     (name,) = [v for v in ds.data_vars if v.startswith("pop_") and "scale" not in v]
     return ds[name]
-
-
-def in_turn(values, axis):
-    """The sum along an axis, each value added to the sum of those before it. A float32 sum
-    depends on the order of its terms, and this order is the same with any library or CPU."""
-    return np.take(np.add.accumulate(values, axis=axis), -1, axis=axis)
 
 
 def national_population(path, countries):

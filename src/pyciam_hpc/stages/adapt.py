@@ -34,7 +34,7 @@ RHO_YEARS = slice(2000, 2014)
 
 class AsComputed:
     """The costs as pyCIAM computed them, read the way its own runs read them back:
-    costs and NPV in float32, the cost types added one after another."""
+    costs and NPV in float32, the cost types and the regions added one after another."""
 
     def totals(self, costs, npv, region):
         total = costs[:, 0].copy()
@@ -43,9 +43,10 @@ class AsComputed:
         return total, npv
 
     def least_cost(self, npv):
-        """From the NPV of a segment's regions, (region, case, ...): added over the
-        regions, with no adaptation taking a tie."""
-        total = npv.sum(axis=0, dtype="float64").astype("float32")
+        """From the NPV of a segment's regions, (region, case, ...): added one region
+        after another in float32, in the order of the IR store, with no adaptation
+        taking a tie. Cases a float32 unit apart fall to the order of the sum."""
+        total = stages.in_turn(npv, axis=0)
         total[0] -= np.float32(EPS)
         return total.argmin(axis=0)
 

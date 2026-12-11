@@ -200,6 +200,12 @@ def with_another(values, others, what):
     return np.array([values[0], rest[0]])
 
 
+def in_turn(values, axis):
+    """The sum along an axis, each value added to the sum of those before it. A float32 sum
+    depends on the order of its terms, and this order is the same with any library or CPU."""
+    return np.take(np.add.accumulate(values, axis=axis), -1, axis=axis)
+
+
 def whole(store, *names):
     """Refuse a store with a chunk of these arrays missing: read, it would pass for the
     fill value."""

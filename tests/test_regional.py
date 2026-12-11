@@ -11,6 +11,7 @@ from pyciam_hpc import cli, slurm, stages, trajectories
 from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
+from pyciam_hpc.stages.adapt import AsComputed
 
 UNIQUE_SEGS = sorted(set(SEGS))
 MODEL_YEARS = np.arange(2005, 2031)
@@ -275,7 +276,7 @@ def expected(paths, regions, pairs):
     for t, name in enumerate(names):
         for s, ssp in enumerate(SSPS):
             for i, iam in enumerate(IAMS):
-                npv = np.zeros(CASES, "float64")
+                npv = np.zeros(CASES, "float32")
                 totals = {}
                 for region in regions:
                     for case in range(CASES):
@@ -285,13 +286,12 @@ def expected(paths, regions, pairs):
                                 for k in range(len(COSTTYPES))
                             ]
                         )
-                        # NPV is stored in float32 before the regions are added
+                        # NPV is stored in float32, and the regions are added in it
                         npv[case] += np.float32((by_year.sum(axis=0) * dfact).sum())
                         total = np.float32(0)
                         for k in range(len(COSTTYPES)):
                             total = total + by_year[k].astype("float32")
                         totals[region, case] = total
-                npv = npv.astype("float32")
                 npv[0] -= np.float32(1)
                 best = int(np.argmin(npv))
                 optimal[t, s, i] = best
@@ -347,6 +347,25 @@ def test_a_task_decides_a_whole_segment_and_keeps_two_cases(staged, engine):
     alone = [expected(paths, [r], pairs)[1] for r in SEG_IRS[1:3]]
     together = out.optimal_case.sel(seg_ir=SEG_IRS[1]).values
     assert (alone[0] != together).any() and (alone[1] != together).any()
+
+
+def test_cases_a_float32_unit_apart_fall_to_the_npv_added_one_region_after_another():
+    # three regions of a segment, six cases and two socioeconomic paths: no adaptation and
+    # the last case are within a float32 unit, 32 dollars here
+    npv = np.full((3, 6, 2), 2e8, "float32")
+    npv[:, 0, 0], npv[:, 5, 0] = [322933664, 50000000, 40000004], [322933632, 50000012, 40000008]
+    npv[:, 0, 1], npv[:, 5, 1] = [302246336, 50000000, 40000012], [302246272, 50000020, 40000024]
+    # added exactly and then cast, the two tie under the first path, which goes to no
+    # adaptation, and the last case is the lower under the second
+    exact = npv.sum(axis=0, dtype="float64").astype("float32")
+    exact[0] -= np.float32(1)
+    assert exact[[0, 5]].tolist() == [[412933664, 392246336], [412933664, 392246304]]
+    assert exact.argmin(axis=0).tolist() == [0, 5]
+    # one region after another in float32 it is the other way round
+    total = stages.in_turn(npv, axis=0)
+    total[0] -= np.float32(1)
+    assert total[[0, 5]].tolist() == [[412933664, 392246336], [412933632, 392246336]]
+    assert AsComputed().least_cost(npv).tolist() == [5, 0]
 
 
 def early(year=2020):
