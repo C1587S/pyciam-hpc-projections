@@ -55,6 +55,7 @@ regional-scc = "{work}/containers/pyciam-hpc-0.2.0.dev0+g760690b-regional-scc.si
 [slurm.jobs]
 gate = { task_seconds = 300, mem = "4G" }
 stores = { task_seconds = 60, mem = "4G" }
+socioeconomics = { task_seconds = 120, mem = "8G" }
 sliiders = { task_seconds = 10, mem = "2G" }
 sliiders-seg = { task_seconds = 20, mem = "4G" }
 refa = { task_seconds = 30, mem = "2G", shards = 16, cpus = 16 }

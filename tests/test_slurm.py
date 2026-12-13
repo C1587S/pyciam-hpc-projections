@@ -611,7 +611,17 @@ def test_the_rcc_site_bills_cil_and_has_every_kind_of_job():
     megabytes = {name: slurm.megabytes(part.node_mem) for name, part in site.partitions.items()}
     assert megabytes["cil"] <= 257660 and megabytes["amd"] <= 250000
     assert sorted(site.jobs) == sorted(
-        ["gate", "stores", "sliiders", "sliiders-seg", "refa", "calc", "optimize", "aggregate"]
+        [
+            "gate",
+            "stores",
+            "socioeconomics",
+            "sliiders",
+            "sliiders-seg",
+            "refa",
+            "calc",
+            "optimize",
+            "aggregate",
+        ]
     )
     assert site.command.startswith("apptainer exec --cleanenv --bind {cil}:{cil}:ro,")
     assert "module load apptainer" in site.setup

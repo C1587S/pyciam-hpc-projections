@@ -247,11 +247,13 @@ def load(config, paths, step):
         refa_median,
         regions,
         slr,
+        socioeconomics,
     )
 
     kinds = {
         "slr": (slr.SiteSeaLevel,),
         "slr-ncc": (slr.NoClimateChange,),
+        "socioeconomics": (socioeconomics.PanelStore,),
         "sliiders": (inputs.IRStore,),
         "sliiders-seg": (inputs.SegStore,),
         "refa": (refa.Refa, refa_median.MedianRefa),

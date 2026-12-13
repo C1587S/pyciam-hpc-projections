@@ -30,6 +30,7 @@ STEP_WRITES = {
     "slr": ("slr",),
     "slr-ncc": ("slr",),
     "binmap": ("binmap",),
+    "socioeconomics": ("sliiders_ir",),
     "sliiders": ("ir",),
     "sliiders-seg": ("seg",),
     "refa": ("refa",),
@@ -202,6 +203,16 @@ class RunPaths:
         step = "slr" if climate == "local" else f"slr:climate-{climate}"
         return self._existing(step, "slr") or self.stores / "slr" / f"climate-{climate}.zarr"
 
+    @property
+    def sliiders_ir(self):
+        """The store stage 2 reads: the input, or the one built from a panel."""
+        if not self.config.socioeconomics:
+            return self.input("sliiders_ir")
+        return (
+            self._existing("socioeconomics", "sliiders_ir")
+            or self.stores / "socioeconomics" / "sliiders-ir.zarr"
+        )
+
     def ir_store(self, scenario):
         return self._ir_store(scenario.base.income_key)
 
@@ -305,11 +316,19 @@ class RunPaths:
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
 
+        if self.config.socioeconomics:
+            reads = {
+                "sliiders_ir": self.input("sliiders_ir"),
+                "panel": given("panel"),
+                "region_names": given("region_names"),
+            }
+            add(2, "socioeconomics", reads, {"sliiders_ir": self.sliiders_ir})
+
         # the income stores the scenarios read, plus the ones their refA collapses
         # from (local income when shared)
         incomes = {s.base.income_key for s in scenarios} | {s.refa_key for s in scenarios}
         for key in sorted(incomes):
-            reads = {"sliiders_ir": self.input("sliiders_ir")}
+            reads = {"sliiders_ir": self.sliiders_ir}
             if key.endswith("weights-national_pop_ssp2_iiasa_2010"):
                 reads["national_population"] = given("national_population")
             add(2, f"sliiders:{key}", reads, {"ir": self._ir_store(key)})

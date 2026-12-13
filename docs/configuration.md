@@ -42,6 +42,21 @@ A scenario is one value per axis, written as an id with defaults left out: `inco
 
 `[vsl]` describes the value of a statistical life: `base` in dollars of `base_year`, `scaling` (epa_scaled, iso, popavg, row or fixed) and `elasticity` to income. Only `source = "store"` runs: the stage 2 stores keep the input store's `vsl`, which those keys describe.
 
+## Socioeconomics
+
+```toml
+[socioeconomics]
+income = ["gdppc_raw", "gdppc"]
+dollar_year = 2005
+fill = "national"
+vsl_over_income = 170.93002372673675
+
+[inputs]
+panel = "{cil}/gcp/outputs_newsocioeconomics/socioeconomics/1.0.0/ir_combined.zarr"
+```
+
+With this table the step `socioeconomics` builds the store stage 2 reads, from `inputs.sliiders_ir` and `inputs.panel`, a store by SSP, region, model and year with `pop`. A region's income is the first of the `income` variables with a positive value, in dollars of `dollar_year`. A region with none takes its country's (`fill = "national"`), or stays without income and keeps the input store's vsl (`"none"`). The built store lists those regions in its `socioeconomics` attribute. Without the table, stage 2 reads `inputs.sliiders_ir` as it is.
+
 ## Existing results
 
 ```toml
@@ -57,6 +72,7 @@ Stage stores go in `<work>/<project>/<run id>/stores`, named by what decides the
 
 ```
 slr/climate-<climate>.zarr              stage 1
+socioeconomics/sliiders-ir.zarr         stage 2
 sliiders/<income>.zarr                  stage 2
 sliiders-seg/<refa>.zarr                stage 2
 refa/<refa>.zarr                        stage 3

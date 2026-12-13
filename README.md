@@ -4,7 +4,7 @@ Reproducible pyCIAM coastal damage projections on the RCC Midway3 cluster, for t
 
 - `config/`: sites, projects, subsets, scenario names and pyCIAM engines.
 - `container/`: the Apptainer image definition, its build script and the image check.
-- `data/`: the price deflator.
+- `data/`: the price deflator, and the numbers by country the IR store is built on.
 - `docs/`: documentation.
 - `scripts/`: the uv wrapper the justfile uses.
 - `src/pyciam_hpc/`: the package and its CLI.

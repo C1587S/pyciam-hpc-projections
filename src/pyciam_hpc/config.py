@@ -26,6 +26,8 @@ VSL_SOURCES = ("store", "income")
 VSL_SCALINGS = ("epa_scaled", "iso", "popavg", "row", "fixed")
 # What the stages support; a run refuses the rest before anything starts.
 SUPPORTED_VSL_SOURCES = ("store",)
+# what a region without income in the panel takes
+INCOME_FILLS = ("national", "none")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
 
 
@@ -170,6 +172,21 @@ class Debug:
 
 
 @dataclass(frozen=True)
+class Socioeconomics:
+    """The panel the IR store's income and population come from: inputs.panel, by SSP,
+    region, model and year. income names its variables of income per capita, in dollars
+    of dollar_year; a region's income is the first of them with a positive value. A
+    region with none takes `fill`: "national", its country's income, or "none", no
+    income and the vsl of the input store. vsl_over_income is a region's vsl over its
+    income."""
+
+    income: tuple[str, ...]
+    dollar_year: int
+    fill: str
+    vsl_over_income: float
+
+
+@dataclass(frozen=True)
 class Subset:
     """A smaller run: whole segments, and the first samples of the SLR store (0 is all)
     or, of the trajectories of a bin map, those of some of its years (none is all)."""
@@ -200,6 +217,7 @@ class Config:
     subset: Subset = Subset()
     trajectories: Trajectories | None = dataclasses.field(default=None, metadata=LATER)
     debug: Debug | None = dataclasses.field(default=None, metadata=LATER)
+    socioeconomics: Socioeconomics | None = dataclasses.field(default=None, metadata=LATER)
 
     def to_dict(self):
         return _plain(self)
@@ -292,8 +310,25 @@ def _check(config):
         raise ConfigError(f"vsl.scaling = {vsl.scaling!r} is not one of {', '.join(VSL_SCALINGS)}")
     if vsl.base <= 0 or vsl.elasticity < 0:
         raise ConfigError("vsl: base must be positive and elasticity not negative")
+    if config.socioeconomics:
+        _check_socioeconomics(config.socioeconomics, dollars)
     if config.site.slurm:
         _check_slurm(config.site.slurm)
+
+
+def _check_socioeconomics(panel, dollars):
+    if not panel.income:
+        raise ConfigError("socioeconomics.income names no variable")
+    if panel.fill not in INCOME_FILLS:
+        raise ConfigError(
+            f"socioeconomics.fill = {panel.fill!r} is not one of {', '.join(INCOME_FILLS)}"
+        )
+    if panel.vsl_over_income <= 0:
+        raise ConfigError("socioeconomics.vsl_over_income must be positive")
+    try:
+        deflator.factor(panel.dollar_year, dollars.store_year)
+    except ValueError as e:
+        raise ConfigError(f"socioeconomics.dollar_year: {e}") from None
 
 
 def _check_slurm(slurm):

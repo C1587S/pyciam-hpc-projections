@@ -16,7 +16,8 @@ uv run pyciam-hpc jobs --site rcc --project inequality --partition cil
 |---|---|---|---|
 | 1 | `slr` | regional-scc | sea level at the site nearest to each segment, in whole millimetres |
 | 1 | `slr-ncc` | regional-scc | the sea level without climate change, in the same store |
-| 2 | `sliiders:<income>` | both | the input store, with one rho for global income |
+| 2 | `socioeconomics` | both | the input store with the income and population of a panel, for a project with `[socioeconomics]` |
+| 2 | `sliiders:<income>` | both | the input store, or that one, with one rho for global income |
 | 2 | `sliiders-seg:<refa>` | both | that store collapsed to segments |
 | 3 | `refa:<refa>` | both | refA by segment and sample (inequality), or by segment under the median sea level without climate change (regional-scc) |
 | 4 | `calc:<scenario id>` | inequality | costs and NPV of the ten cases, for the output years |
@@ -30,6 +31,7 @@ The inequality project takes its SLR stores (`slr`, `slr:climate-global`) as exi
 
 - `slr` keeps the pairs of workflow and scenario that are not interpolated from another scenario. It reads only the chunk files of the run's sites from `inputs.slr_samples`, so a copy of that store needs no others.
 - `slr-ncc` is the scenario `slr.no_vlm_scenario` less `inputs.slr_no_vlm`, the same scenario without land motion.
+- `socioeconomics` takes from the panel `ypcc`, each country's income with its regions weighed by population; `pop_scale`, its population over that of 2014; `ypc`, each region's income; and `vsl`, a multiple of it. From those: `rho` is ypcc / (ypcc + that of the USA in 2000); land and wetland values grow each year by -0.006 + 0.313 dlog pop + 0.565 dlog ypcc + 0.402 of the growth of the year before; `K_scale` after 2010 is the capital projection of SLIIDERS (Dellink et al. 2017) on that GDP. The numbers by country are in `data/sliiders-countries.csv`. The years before the panel's first, and capital through 2010, are the input store's.
 - `adapt` runs the trajectories the bin map names: each pair of scenario and sample once, and the sea level without climate change of each of those samples. A task is a whole segment and `trajectories.chunk` trajectories: the case is chosen for the segment, on the float32 NPV of its regions added up, with no adaptation taking a tie.
 - The same task writes the scenarios with `method = rescale`: the storm costs times (1 - mean rho 2000-2014) / (1 - rho), and the case chosen again. For the segments in `debug.segments` it also writes every case and cost type, to `runs/<scenario id>/every-case.zarr`.
 - `aggregate` adds the seg_ir of a region in float32 in a fixed order, so a subset gives a region it covers in full the sum a full run gives. The inequality engine also writes the gadmid views; regional-scc writes only the regions a run covers in full.
