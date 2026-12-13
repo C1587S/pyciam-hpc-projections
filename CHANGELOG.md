@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+On amd, with the subset `stratified` and every trajectory of the bin map, the regional-scc project gives the reference results of optimal, fixedadapt and globaladapt bit for bit: refA of the 304 segments; the per-capita damages of the 136 impact regions the subset covers in full, with the GMSL of each bin; and the costs by impact region of the 12 to 14 regions compared. Two cells of those costs differ, each by one unit in the last place of float32:
+
+- one of fixedadapt, in IR_202941;
+- one of globaladapt, in IR_171570, and with it one cell of that scenario's per-capita `delta`.
+
 ### Added
 
 - pyCIAM engine `regional-scc`: GitHub pyCIAM 1.5.0, at 057a3d4.
