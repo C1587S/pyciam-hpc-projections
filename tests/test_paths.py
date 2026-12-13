@@ -161,13 +161,50 @@ def test_a_plan_is_made_without_an_input_the_project_does_not_set(tmp_path):
     assert paths.step("sliiders:income-local").reads["sliiders_ir"] == paths.input("sliiders_ir")
 
 
-def test_every_input_of_the_regional_project_is_read():
+def readers(source):
+    """The run paths of the regional project with this source, and the steps that read
+    each of its inputs."""
     national = "income-global.climate-local.weights-national_pop_ssp2_iiasa_2010"
-    config = cfg.resolve("rcc", "regional-scc", scenarios=["optimal", national])
+    config = cfg.resolve(
+        "rcc",
+        "regional-scc",
+        scenarios=["optimal", national],
+        overrides=[f'socioeconomics.source="{source}"'],
+    )
     paths = RunPaths(config, "r1")
-    read = {p for step in paths.plan() for p in step.reads.values()}
-    for name in config.inputs:
-        assert paths.input(name) in read, name
+    found = {name: [] for name in config.inputs}
+    for step in paths.plan():
+        for name in config.inputs:
+            if paths.input(name) in step.reads.values():
+                found[name].append(step.name)
+    return paths, found
+
+
+def test_every_input_of_the_regional_project_is_read():
+    weighted = "sliiders:income-global.weights-national_pop_ssp2_iiasa_2010"
+    people = [
+        weighted,
+        "percapita:income-global.climate-local.weights-national_pop_ssp2_iiasa_2010",
+        "percapita:income-local.climate-local",
+    ]
+    assert cfg.resolve("rcc", "regional-scc").from_panel
+    # the panel gives the IR store its income and population, and the population by region
+    paths, panel = readers("panel")
+    assert panel["panel"] == ["socioeconomics", *people]
+    assert panel["sliiders_ir"] == ["slr", "socioeconomics"]
+    assert paths.sliiders_ir == paths.run / "stores/socioeconomics/sliiders-ir.zarr"
+    assert paths.step("sliiders:income-local").reads["sliiders_ir"] == paths.sliiders_ir
+    assert sorted(name for name in panel if not panel[name]) == [
+        "national_population",
+        "population",
+    ]
+    # with the store, the input store is read as it is and two inputs give the population
+    paths, store = readers("store")
+    assert "socioeconomics" not in [step.name for step in paths.plan()]
+    assert store["sliiders_ir"] == ["slr", weighted, "sliiders:income-local"]
+    assert store["national_population"] == store["population"] == people
+    assert [name for name in store if not store[name]] == ["panel"]
+    assert paths.config.hash != cfg.resolve("rcc", "regional-scc").hash
 
 
 def test_a_regenerated_refa_gets_its_own_stores():

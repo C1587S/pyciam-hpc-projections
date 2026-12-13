@@ -206,7 +206,7 @@ class RunPaths:
     @property
     def sliiders_ir(self):
         """The store stage 2 reads: the input, or the one built from a panel."""
-        if not self.config.socioeconomics:
+        if not self.config.from_panel:
             return self.input("sliiders_ir")
         return (
             self._existing("socioeconomics", "sliiders_ir")
@@ -281,6 +281,11 @@ class RunPaths:
     def _refa(self, key):
         return self._existing(f"refa:{key}", "refa") or self.stores / "refa" / f"{key}.zarr"
 
+    def _people(self, name):
+        """The input with population by impact region: the panel when income and
+        population are its, else the one of this name."""
+        return "panel" if self.config.from_panel else name
+
     def plan(self):
         """The steps of stages 1 to 6 for the config's scenarios, in order."""
         scenarios = self.config.scenarios
@@ -316,7 +321,7 @@ class RunPaths:
         if any(s.climate == "global" for s in scenarios):
             add(1, "slr:climate-global", {"slr": self.slr("local")}, {"slr": self.slr("global")})
 
-        if self.config.socioeconomics:
+        if self.config.from_panel:
             reads = {
                 "sliiders_ir": self.input("sliiders_ir"),
                 "panel": given("panel"),
@@ -330,7 +335,7 @@ class RunPaths:
         for key in sorted(incomes):
             reads = {"sliiders_ir": self.sliiders_ir}
             if key.endswith("weights-national_pop_ssp2_iiasa_2010"):
-                reads["national_population"] = given("national_population")
+                reads["national_population"] = given(self._people("national_population"))
             add(2, f"sliiders:{key}", reads, {"ir": self._ir_store(key)})
         for key in sorted({s.refa_key for s in scenarios}):
             add(
@@ -401,7 +406,7 @@ class RunPaths:
             reads = {
                 "final": self.final(s),
                 "binmap": self.binmap,
-                "population": given("population"),
+                "population": given(self._people("population")),
                 "region_names": given("region_names"),
             }
             add(7, f"percapita:{s.id}", reads, {"percapita": self.percapita(s)})

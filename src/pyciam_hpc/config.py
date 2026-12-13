@@ -26,6 +26,8 @@ VSL_SOURCES = ("store", "income")
 VSL_SCALINGS = ("epa_scaled", "iso", "popavg", "row", "fixed")
 # What the stages support; a run refuses the rest before anything starts.
 SUPPORTED_VSL_SOURCES = ("store",)
+# where income and population come from: the input store as it is, or a panel
+SOCIOECONOMICS_SOURCES = ("store", "panel")
 # what a region without income in the panel takes
 INCOME_FILLS = ("national", "none")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
@@ -173,13 +175,16 @@ class Debug:
 
 @dataclass(frozen=True)
 class Socioeconomics:
-    """The panel the IR store's income and population come from: inputs.panel, by SSP,
-    region, model and year. income names its variables of income per capita, in dollars
-    of dollar_year; a region's income is the first of them with a positive value. A
-    region with none takes `fill`: "national", its country's income, or "none", no
-    income and the vsl of the input store. vsl_over_income is a region's vsl over its
-    income."""
+    """Where income and population come from. With source "store" they are the input
+    store's, and the population by impact region that of inputs.population and
+    inputs.national_population. With "panel" they are those of inputs.panel, by SSP,
+    region, model and year, and the rest of the table says how the IR store is built
+    from it. income names its variables of income per capita, in dollars of dollar_year;
+    a region's income is the first of them with a positive value. A region with none
+    takes `fill`: "national", its country's income, or "none", no income and the vsl of
+    the input store. vsl_over_income is a region's vsl over its income."""
 
+    source: str
     income: tuple[str, ...]
     dollar_year: int
     fill: str
@@ -221,6 +226,11 @@ class Config:
 
     def to_dict(self):
         return _plain(self)
+
+    @property
+    def from_panel(self):
+        """Whether income and population are a panel's rather than the input store's."""
+        return self.socioeconomics is not None and self.socioeconomics.source == "panel"
 
     @property
     def hash(self):
@@ -317,6 +327,11 @@ def _check(config):
 
 
 def _check_socioeconomics(panel, dollars):
+    if panel.source not in SOCIOECONOMICS_SOURCES:
+        raise ConfigError(
+            f"socioeconomics.source = {panel.source!r} is not one of "
+            f"{', '.join(SOCIOECONOMICS_SOURCES)}"
+        )
     if not panel.income:
         raise ConfigError("socioeconomics.income names no variable")
     if panel.fill not in INCOME_FILLS:

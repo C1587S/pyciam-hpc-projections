@@ -39,14 +39,27 @@ segments = []
 store_year = 2019
 output_year = 2019
 
-# "store" keeps the input store's vsl: the EPA value, 10.95 million 2019 dollars, scaled
-# by impact-region income with elasticity 1.
+# "store" keeps the vsl of the store stage 2 reads: the EPA value, 10.95 million 2019
+# dollars, scaled by impact-region income with elasticity 1.
 [vsl]
 source = "store"
 base = 10_950_000
 base_year = 2019
 scaling = "epa_scaled"
 elasticity = 1.0
+
+# Income and population. "panel": those of inputs.panel, from which `socioeconomics`
+# builds the store stage 2 reads. "store": the input store as it is, with the population
+# of inputs.population and inputs.national_population.
+[socioeconomics]
+source = "panel"
+# a region's income per capita is the first of these with a positive value
+income = ["gdppc_raw", "gdppc"]
+dollar_year = 2005
+# a region with none takes its country's
+fill = "national"
+# a region's vsl over its income: 10.95 million over 64,061 dollars
+vsl_over_income = 170.93002372673675
 
 [output]
 years = [
@@ -67,11 +80,13 @@ iam_names = { IIASA = "IIASA GDP", OECD = "OECD Env-Growth" }
 sliiders_ir = "{inputs}/legacy/sliiders-ir.zarr"
 surge_lookup_seg = "{inputs}/legacy/surge-lookup/surge-lookup-seg.zarr"
 surge_lookup_seg_ir = "{inputs}/legacy/surge-lookup/surge-lookup-seg-ir.zarr"
-# population by impact region, SSP and year; its 2010 values weigh the global rho
+# income per capita and population by SSP, impact region, model and year. Its population
+# of 2010 weighs the global rho, and stage 7 divides by its population.
+panel = "{cil}/gcp/outputs_newsocioeconomics/socioeconomics/1.0.0/ir_combined.zarr"
+# the population read for those two with socioeconomics.source = "store"
 national_population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/zarrs/integration-econ-bc39.zarr"
-# population by impact region, SSP, model and year: what stage 7 divides by
 population = "{cil}/gcp/integration/float32/dscim_input_data/econvars/zarrs/integration-econ-bc39.zarr"
-# the name of each impact region in that store, by the region's number
+# the name of each impact region in those stores, by the region's number
 region_names = "{cil}/gcp/inequality/coastal/impact_regions_v0.1.parquet"
 # every sample of each workflow and SSP on a grid of sites; stage 1 reads only the
 # chunk files of its sites

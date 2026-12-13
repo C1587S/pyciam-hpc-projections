@@ -11,7 +11,7 @@ import xarray as xr
 from conftest import write_v3
 
 from pyciam_hpc import config as cfg
-from pyciam_hpc import deflator, stages
+from pyciam_hpc import deflator, slurm, stages
 from pyciam_hpc.stages import socioeconomics as se
 
 COUNTRIES = ["CAN", "MEX", "USA"]
@@ -218,7 +218,7 @@ def built(regional):
             f'fill = "{fill}"\nvsl_over_income = {VSL}\n\n'
             '[inputs]\npanel = "{inputs}/panel.zarr"\n'
         )
-        paths = regional(scenarios, subset="panel", **kwargs)
+        paths = regional(scenarios, subset="panel", source="panel", **kwargs)
         if not paths.input("panel").exists():
             shutil.rmtree(paths.input("sliiders_ir"))
             write_v3(made_up()[0], paths.input("sliiders_ir"))
@@ -247,7 +247,7 @@ def test_stage_2_reads_the_store_built_from_the_panel(built, regional):
     assert builder.writes == {"sliiders_ir": paths.run / "stores/socioeconomics/sliiders-ir.zarr"}
     assert paths.step("sliiders:income-local").reads["sliiders_ir"] == paths.sliiders_ir
     assert paths.config.hash != regional().config.hash
-    # without a panel the store is the input, and no step builds it
+    # with the store as the source it is the input, and no step builds it
     plain = regional()
     assert "socioeconomics" not in [s.name for s in plain.plan()]
     assert plain.step("sliiders:income-local").reads["sliiders_ir"] == plain.input("sliiders_ir")
@@ -255,6 +255,18 @@ def test_stage_2_reads_the_store_built_from_the_panel(built, regional):
     given = built(existing=["socioeconomics=/somewhere/sliiders-ir.zarr"])
     assert given.step("socioeconomics").existing
     assert str(given.step("sliiders:income-local").reads["sliiders_ir"]).startswith("/somewhere")
+
+
+def test_a_chain_builds_the_store_before_the_steps_that_read_it(built, tmp_path):
+    (tmp_path / "sea.zarr").mkdir()
+    paths = built(existing=[f"slr={tmp_path / 'sea.zarr'}"])
+    ready, waiting = slurm.survey(paths.config, paths)
+    assert [work.step.name for work in ready] == ["socioeconomics"]
+    assert waiting[0] == "sliiders:income-local"
+    step(paths).run()
+    ready, waiting = slurm.survey(paths.config, paths)
+    assert [work.step.name for work in ready] == ["sliiders:income-local"]
+    assert "socioeconomics" not in waiting
 
 
 def test_the_panel_gives_income_population_and_what_follows(built):
@@ -371,6 +383,12 @@ def test_the_panel_settings_are_checked(regional, text, message):
     else:
         with pytest.raises(cfg.ConfigError, match=message):
             regional(subset="panel")
+
+
+def test_the_source_is_the_store_or_the_panel(regional):
+    assert regional(source="panel").config.from_panel and not regional().config.from_panel
+    with pytest.raises(cfg.ConfigError, match="source = 'both' is not one of store, panel"):
+        regional(source="both")
 
 
 def test_years_read_as_spans():

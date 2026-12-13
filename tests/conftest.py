@@ -140,6 +140,7 @@ regional-scc = "{{project}}/containers/test.sif"
 [slurm.jobs]
 gate = {{ task_seconds = 300, mem = "4G" }}
 stores = {{ task_seconds = 300, mem = "8G" }}
+socioeconomics = {{ task_seconds = 60, mem = "8G" }}
 sliiders = {{ task_seconds = 60, mem = "16G" }}
 sliiders-seg = {{ task_seconds = 60, mem = "16G" }}
 refa = {{ task_seconds = 120, mem = "4G", shards = 2 }}
@@ -184,13 +185,14 @@ gmsl = {{ task_seconds = 30, mem = "2G" }}
 
 @pytest.fixture
 def regional(run):
-    """Run paths of the regional-scc project over the same stores."""
+    """Run paths of the regional-scc project over the same stores, with the income and
+    population of the input store unless `source` is the panel."""
 
-    def make(scenarios=("optimal",), overrides=(), **kwargs):
+    def make(scenarios=("optimal",), overrides=(), source="store", **kwargs):
         config = cfg.resolve(
             "test",
             "regional-scc",
-            overrides=[*OVERRIDES, *overrides],
+            overrides=[*OVERRIDES, f'socioeconomics.source="{source}"', *overrides],
             scenarios=scenarios,
             **kwargs,
         )

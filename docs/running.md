@@ -16,8 +16,8 @@ uv run pyciam-hpc jobs --site rcc --project inequality --partition cil
 |---|---|---|---|
 | 1 | `slr` | regional-scc | sea level at the site nearest to each segment, in whole millimetres |
 | 1 | `slr-ncc` | regional-scc | the sea level without climate change, in the same store |
-| 2 | `socioeconomics` | both | the input store with the income and population of a panel, for a project with `[socioeconomics]` |
-| 2 | `sliiders:<income>` | both | the input store, or that one, with one rho for global income |
+| 2 | `socioeconomics` | both | the input store with the income and population of a panel, where `socioeconomics.source` is `"panel"` |
+| 2 | `sliiders:<income>` | both | the input store or the built one, with one rho for global income |
 | 2 | `sliiders-seg:<refa>` | both | that store collapsed to segments |
 | 3 | `refa:<refa>` | both | refA by segment and sample (inequality), or by segment under the median sea level without climate change (regional-scc) |
 | 4 | `calc:<scenario id>` | inequality | costs and NPV of the ten cases, for the output years |
@@ -35,7 +35,7 @@ The inequality project takes its SLR stores (`slr`, `slr:climate-global`) as exi
 - `adapt` runs the trajectories the bin map names: each pair of scenario and sample once, and the sea level without climate change of each of those samples. A task is a whole segment and `trajectories.chunk` trajectories: the case is chosen for the segment, on the float32 NPV of its regions added up, with no adaptation taking a tie.
 - The same task writes the scenarios with `method = rescale`: the storm costs times (1 - mean rho 2000-2014) / (1 - rho), and the case chosen again. For the segments in `debug.segments` it also writes every case and cost type, to `runs/<scenario id>/every-case.zarr`.
 - `aggregate` adds the seg_ir of a region in float32 in a fixed order, so a subset gives a region it covers in full the sum a full run gives. The inequality engine also writes the gadmid views; regional-scc writes only the regions a run covers in full.
-- `percapita`: for each region, year, bin and batch the bin map names a trajectory. `histclim` is the least-cost case's cost under the same sample without climate change, and `delta` the cost under the trajectory less that, both over the population in `inputs.population`. A region without population is left out; a cell without people or with an empty bin is null.
+- `percapita`: for each region, year, bin and batch the bin map names a trajectory. `histclim` is the least-cost case's cost under the same sample without climate change, and `delta` the cost under the trajectory less that, both over the region's population: the panel's, or that of `inputs.population` where the source is the store. A region without population is left out; a cell without people or with an empty bin is null.
 
 ## Tasks
 

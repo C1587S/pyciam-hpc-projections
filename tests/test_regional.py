@@ -803,7 +803,11 @@ def test_a_chain_runs_every_step_of_a_project_with_trajectories(peopled, engine,
     from test_slurm import first_wave, run_wave
 
     scenarios = ["optimal", "fixedadapt"]
-    overrides = ["trajectories.chunk=4", "output.years=[2020, 2021]"]
+    overrides = [
+        "trajectories.chunk=4",
+        "output.years=[2020, 2021]",
+        'socioeconomics.source="store"',
+    ]
     paths = peopled(scenarios, overrides=overrides)
     argv = ["jobs", "--site", "test", "--project", "regional-scc", "--scenarios", *scenarios]
     for override in [*OVERRIDES, *overrides]:
