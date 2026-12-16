@@ -1,13 +1,16 @@
 """The stages of the regional-scc engine, with pyCIAM's model calls replaced by arithmetic
 that takes the arguments pyCIAM 1.5.0 does."""
 
+import json
+import shutil
+
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 from conftest import IAMS, OVERRIDES, SEG_COUNTRY, SEG_IRS, SEGS, SSPS, write_v3
 
-from pyciam_hpc import cli, slurm, stages, trajectories
+from pyciam_hpc import cli, slurm, stages, trajectories, zarrio
 from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
@@ -778,6 +781,76 @@ def test_a_subset_of_years_has_per_capita_damages_for_them(peopled, engine):
     to_finals(whole)
     runner = step(paths, "percapita")
     assert list(runner.years) == [2021]
+
+
+def test_a_run_keeps_of_each_trajectory_the_years_the_bins_read(peopled, engine):
+    overrides = ["trajectories.chunk=4", "output.years=[2010, 2020, 2021]"]
+    paths = peopled(overrides=overrides)
+    scenario = paths.config.scenarios[0]
+    stores = (paths.adapted(scenario), paths.final(scenario), paths.percapita(scenario))
+    to_finals(paths)
+    finish(step(paths, "percapita"))
+    costs, final, percapita = (xr.open_zarr(path, chunks=None).load() for path in stores)
+    for path in stores:
+        shutil.rmtree(path)
+
+    kept = [*overrides, 'trajectories.keep="bins"', 'trajectories.whole=["IR_2"]']
+    paths = peopled(overrides=kept)
+    assert paths.config.hash != cfg.resolve("test", "regional-scc", overrides=OVERRIDES).hash
+    for kind in ("adapt", "aggregate", "percapita"):
+        finish(step(paths, kind))
+    # 2010 is no year of the bin map; 2020 reads two pairs and their samples; 2021 all but one
+    read = np.zeros((3, len(TRAJECTORIES)), dtype=bool)
+    read[1, [0, 2, 6, 7]] = True
+    read[2, [0, 1, 2, 3, 4, 5, 7, 8]] = True
+    out = xr.open_zarr(stores[0], chunks=None)
+    array = json.loads((stores[0] / "costs" / ".zarray").read_text())
+    assert array["compressor"]["id"] == zarrio.SPARSE.codec_id == "zstd"
+    np.testing.assert_array_equal(out.optimal_case.values, costs.optimal_case.values)
+    for i, region in enumerate(SEG_IRS):
+        whole = region.endswith("IR_2")
+        mine = costs.costs.isel(seg_ir=i).values
+        expected = mine if whole else np.where(read[None, :, :, None, None], mine, np.nan)
+        np.testing.assert_array_equal(out.costs.isel(seg_ir=i).values, expected)
+    out = xr.open_zarr(stores[1], chunks=None)
+    for region in ("IR_1", "IR_2", "IR_3"):
+        mine = final.costs.sel(impact_region=region).values
+        expected = (
+            mine if region == "IR_2" else np.where(read[None, :, :, None, None], mine, np.nan)
+        )
+        np.testing.assert_array_equal(out.costs.sel(impact_region=region).values, expected)
+    out = xr.open_zarr(stores[2], chunks=None)
+    for name in ("histclim", "delta"):
+        np.testing.assert_array_equal(out[name].values, percapita[name].values)
+
+
+def test_a_year_the_bins_read_must_be_in_the_final(peopled, engine, capsys):
+    paths = peopled(
+        overrides=["trajectories.chunk=9", "output.years=[2020, 2021]", 'trajectories.keep="bins"']
+    )
+    to_finals(paths)
+    final = paths.final(paths.config.scenarios[0])
+    costs = xr.open_zarr(final, chunks=None).costs.load()
+    # ssp5_wf_2_3 in 2020, which a bin reads
+    costs.loc[{"impact_region": "IR_3", "year": 2020, "scen_mc": "ssp5_wf_2_3"}] = np.nan
+    costs.to_dataset().to_zarr(final, mode="r+", zarr_format=2)
+    runner = step(paths, "percapita")
+    runner.prepare()
+    with pytest.raises(stages.StepError):
+        stages.run_tasks(runner, runner.unfinished(), log=lambda line: None)
+    assert "null costs in the final of IR_3" in capsys.readouterr().err
+
+
+def test_what_a_run_keeps_is_all_or_the_bins(staged, engine):
+    with pytest.raises(ConfigError, match="'some' is not one of all, bins"):
+        staged(overrides=['trajectories.keep="some"'])
+    with pytest.raises(ConfigError, match='kept whole when keep = "bins"'):
+        staged(overrides=['trajectories.whole=["IR_2"]'])
+    paths = staged(overrides=['trajectories.keep="bins"', 'trajectories.whole=["IR_9"]'])
+    finish(step(paths, "refa"))
+    step(paths, "sliiders").run()
+    with pytest.raises(ConfigError, match="IR_9 not in the run"):
+        _ = step(paths, "adapt").whole
 
 
 def test_a_region_without_a_name_is_refused(peopled, engine):

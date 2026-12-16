@@ -131,10 +131,12 @@ class PerCapita(stages.TaskStep):
         histclim, delta = [], []
         for region, name in regions:
             mine = costs.sel({self.config.grid.agg_var: region}).values
-            if np.isnan(mine).any():
-                raise stages.StepError(f"null costs in the final of {region}")
             # by year, batch and bin, then SSP and IAM
             changed, same = mine[years, with_], mine[years, without]
+            # a run may keep of a trajectory only the years the bins read
+            every = self.config.trajectories.keep == "all"
+            if np.isnan(mine if every else np.stack([changed, same])[:, chosen]).any():
+                raise stages.StepError(f"null costs in the final of {region}")
             pop = people.sel(region=name).values[:, None, None]
             valid = chosen[..., None, None] & (pop > 0)
             with np.errstate(divide="ignore", invalid="ignore"):

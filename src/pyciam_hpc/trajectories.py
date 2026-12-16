@@ -1,5 +1,6 @@
 """The SLR trajectories a GMSL bin map selects for a run."""
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 
@@ -21,19 +22,43 @@ def from_binmap(path, ncc, mc_dim, years=()):
         if missing:
             raise ConfigError(f"subset.years: {missing[:3]} are not years of {path}")
         binmap = binmap.sel(year=list(years))
-    scenario = zarrio.strings(binmap.scenario.values).ravel()
-    sample = binmap[mc_dim].values.ravel()
-    # a bin with too few draws for a batch leaves its cell empty
-    filled = ~pd.isna(sample) & ~pd.Series(scenario).isin(["", "nan"]).values
-    pairs = pd.MultiIndex.from_arrays(
-        [scenario[filled], sample[filled].astype(int)], names=["scenario", mc_dim]
-    ).unique()
+    pairs = _named(binmap, mc_dim).unique()
     if not len(pairs):
         raise ConfigError(f"{path} names no trajectory")
     without = pd.MultiIndex.from_product(
         [[ncc], pairs.get_level_values(mc_dim).unique()], names=pairs.names
     )
     return pairs.union(without)
+
+
+def _named(binmap, mc_dim):
+    """(scenario, sample) of each bin that names one."""
+    scenario = zarrio.strings(binmap.scenario.values).ravel()
+    sample = binmap[mc_dim].values.ravel()
+    # a bin with too few draws for a batch leaves its cell empty
+    filled = ~pd.isna(sample) & ~pd.Series(scenario).isin(["", "nan"]).values
+    return pd.MultiIndex.from_arrays(
+        [scenario[filled], sample[filled].astype(int)], names=["scenario", mc_dim]
+    )
+
+
+def read(path, index, ncc, mc_dim, years, only=()):
+    """Which years of each trajectory of `index` the bins of a map read: (year,
+    trajectory), for `years`. A bin of a year reads its trajectory in that year and, with
+    it, the one without climate change of the same sample. Of `only` when given, as
+    from_binmap takes the map."""
+    binmap = xr.open_zarr(str(path), chunks=None)
+    out = np.zeros((len(years), len(index)), dtype=bool)
+    for row, year in enumerate(np.asarray(years).tolist()):
+        if year not in binmap.year.values or (only and year not in only):
+            continue
+        pairs = _named(binmap.sel(year=[year]), mc_dim).unique()
+        without = pd.MultiIndex.from_product([[ncc], pairs.get_level_values(mc_dim)])
+        position = index.get_indexer(pairs.append(without))
+        if (position < 0).any():
+            raise ConfigError(f"{path} reads in {year} a trajectory the run does not hold")
+        out[row, position] = True
+    return out
 
 
 def names(index):

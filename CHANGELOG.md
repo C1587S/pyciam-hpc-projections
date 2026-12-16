@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `trajectories.keep = "bins"`: the cost stores and the finals hold of each trajectory only the years a bin of the map reads it in, null elsewhere, and `trajectories.whole` names impact regions kept in every year. Stage 7 gives the same from them. Those stores are compressed with zstd.
+
 ### Changed
 
 - regional-scc takes its income and population from the panel of ClimateImpactLab/socioeconomics, version 1.0.0 (`socioeconomics.source = "panel"`): `socioeconomics` builds the IR store from it, and the weights of the global rho and stage 7 read its population. `source = "store"` reads the input store as it is, with the population of `inputs.national_population` and `inputs.population`. The table is part of the config hash.

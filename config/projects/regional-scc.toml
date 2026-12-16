@@ -28,6 +28,10 @@ batch = 50
 # elevation slices at a time, 0 for all; one at a time takes a quarter of the memory
 # and several times as long
 elev_slices = 0
+# the years of a trajectory the stores hold: "all", or "bins" for those a bin reads,
+# with the impact regions of `whole` kept in every year
+keep = "all"
+whole = []
 
 # Segments whose costs of every case and cost type adapt also writes: 2 GB a region
 # with every trajectory.

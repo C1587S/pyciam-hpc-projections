@@ -28,6 +28,7 @@ class Regions(stages.TaskStep):
         dollars = config.dollars
         # US GDP implicit price deflator (BEA, FRED GDPDEF): store year to output year dollars
         self.factor = deflator.factor(dollars.store_year, dollars.output_year)
+        self.bins = config.trajectories.keep == "bins"
 
     @cached_property
     def costs(self):
@@ -63,7 +64,10 @@ class Regions(stages.TaskStep):
             **{d: costs[d].values for d in costs.dims if d != self.seg_var},
         }
         ds = zarrio.template(
-            coords, {self.agg_var: REGION_CHUNK}, {"costs": (tuple(coords), "float32")}
+            coords,
+            {self.agg_var: REGION_CHUNK},
+            {"costs": (tuple(coords), "float32")},
+            zarrio.SPARSE if self.bins else None,
         )
         extra = [c for c in costs.coords if c not in costs.dims and costs[c].dims == ("scen_mc",)]
         ds = ds.assign_coords({c: ("scen_mc", zarrio.strings(costs[c].values)) for c in extra})
@@ -94,8 +98,13 @@ class Regions(stages.TaskStep):
                     name = self.costs[self.seg_var].values[i]
                     raise stages.StepError(f"stages 4 and 5 have not written {name}")
                 part = self.costs.isel({self.seg_var: i}).values
-                if np.isnan(part).any():
+                nulls = np.isnan(part)
+                if nulls.any() and not self.bins:
                     raise stages.StepError(f"null costs in {self.costs[self.seg_var].values[i]}")
+                # the years a run does not keep are null in every seg_ir of a region
+                if total is not None and not np.array_equal(nulls, np.isnan(total)):
+                    name = self.costs[self.seg_var].values[i]
+                    raise stages.StepError(f"{name} keeps other years than the seg_ir before it")
                 # float32, one seg_ir after another
                 total = part if total is None else total + part
             totals.append(total)

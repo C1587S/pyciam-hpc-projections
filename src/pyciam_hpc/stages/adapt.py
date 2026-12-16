@@ -119,8 +119,38 @@ class Adapt(stages.TaskStep):
     def years(self):
         return np.asarray(self.config.output.years)
 
+    @cached_property
+    def read(self):
+        """(year, trajectory): the years of each trajectory a run that keeps those of
+        the bins stores, the others null. None when it keeps them all."""
+        if self.config.trajectories.keep == "all":
+            return None
+        return trajectories.read(
+            self.step.reads["binmap"],
+            self.trajectories,
+            f"ncc_{self.config.slr.name}",
+            self.mc_dim,
+            self.years,
+            self.config.subset.years,
+        )
+
+    @cached_property
+    def whole(self):
+        """The seg_ir of the impact regions a run keeps every year of."""
+        names = self.config.trajectories.whole
+        owner = zarrio.strings(self.econ[self.config.grid.agg_var].values)
+        seg_irs = zarrio.strings(self.econ[self.seg_var].values)
+        mine = np.isin(seg_irs, self.layout[0])
+        missing = sorted(set(names) - set(owner[mine]))
+        if missing:
+            raise ConfigError(f"trajectories.whole: {', '.join(missing[:3])} not in the run")
+        return frozenset(seg_irs[mine & np.isin(owner, names)].tolist())
+
     def _chunks(self):
         return {self.seg_var: 1, "scen_mc": self.config.trajectories.chunk}
+
+    def _compressor(self):
+        return None if self.read is None else zarrio.SPARSE
 
     def templates(self):
         regions, _, _ = self.layout
@@ -139,6 +169,7 @@ class Adapt(stages.TaskStep):
                 "costs": (costs, "float32"),
                 "optimal_case": (tuple(d for d in costs if d not in ("case", "year")), "uint8"),
             },
+            self._compressor(),
         )
         ds = ds.assign_coords(
             scenario=("scen_mc", zarrio.strings(self.trajectories.get_level_values("scenario"))),
@@ -345,6 +376,11 @@ class Adapt(stages.TaskStep):
                     costs[scenario][i, 1, :, batch] = chosen[kept]
         if whole:
             self._write_every_case(mine, pairs, every)
+        if self.read is not None:
+            unread = ~self.read[:, task.region["scen_mc"]]
+            for i in (i for i, region in enumerate(mine) if region not in self.whole):
+                for block in costs.values():
+                    block[i][:, unread] = np.nan
         dims = (self.seg_var, "case", "year", "scen_mc", "ssp", "iam")
         for scenario, store in self.stores.items():
             block = xr.Dataset(

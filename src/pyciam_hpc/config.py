@@ -28,6 +28,8 @@ VSL_SCALINGS = ("epa_scaled", "iso", "popavg", "row", "fixed")
 SUPPORTED_VSL_SOURCES = ("store",)
 # where income and population come from: the input store as it is, or a panel
 SOCIOECONOMICS_SOURCES = ("store", "panel")
+# the years of a trajectory a run stores: every one, or those a bin of the map reads
+KEEPS = ("all", "bins")
 # what a region without income in the panel takes
 INCOME_FILLS = ("national", "none")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
@@ -158,11 +160,17 @@ class Trajectories:
     """A run of the SLR trajectories a GMSL bin map selects, each a scenario and sample of
     the SLR store, with the sea level without climate change of each of their samples. A
     task takes `chunk` of them and gives pyCIAM `batch` at a time. elev_slices is how many
-    elevation slices pyCIAM takes at once, 0 for all of them."""
+    elevation slices pyCIAM takes at once, 0 for all of them.
+
+    keep says which years of a trajectory the stores hold: "all", or "bins" for the years
+    a bin of the map reads it in, the others null. The impact regions of `whole` keep
+    every year even then."""
 
     chunk: int
     batch: int
     elev_slices: int = 0
+    keep: str = dataclasses.field(default="all", metadata=LATER)
+    whole: tuple[str, ...] = dataclasses.field(default=(), metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -307,6 +315,10 @@ def _check(config):
             raise ConfigError(
                 "trajectories: chunk and batch must be positive and elev_slices not negative"
             )
+        if t.keep not in KEEPS:
+            raise ConfigError(f"trajectories.keep = {t.keep!r} is not one of {', '.join(KEEPS)}")
+        if t.whole and t.keep == "all":
+            raise ConfigError('trajectories.whole names regions kept whole when keep = "bins"')
     try:
         deflator.factor(dollars.store_year, dollars.output_year)
         deflator.factor(vsl.base_year, dollars.store_year)

@@ -6,12 +6,16 @@ import shutil
 from pathlib import Path
 
 import dask.array as da
+import numcodecs
 import numpy as np
 import xarray as xr
 import zarr
 
 # the format of the reference stores
 ZARR_FORMAT = 2
+# for arrays that are null but for scattered cells: what zarr's default compressor leaves
+# of those is several times what this does
+SPARSE = numcodecs.Zstd(level=5)
 
 
 def write_empty_chunks():
@@ -24,11 +28,12 @@ def write_empty_chunks():
     return zarr.config.set({"array.write_empty_chunks": True})
 
 
-def template(coords, chunks, variables):
+def template(coords, chunks, variables, compressor=None):
     """An empty, dask-backed dataset.
 
     coords maps each dimension to its values; chunks maps a dimension to its chunk length,
-    the whole dimension when absent; variables maps each name to (dims, dtype).
+    the whole dimension when absent; variables maps each name to (dims, dtype). With a
+    compressor, the store written from it compresses its variables with that one.
     """
     coords = {dim: strings(values) for dim, values in coords.items()}
     data = {}
@@ -36,12 +41,21 @@ def template(coords, chunks, variables):
         shape = [len(coords[d]) for d in dims]
         chunk = [chunks.get(d, n) for d, n in zip(dims, shape, strict=True)]
         data[name] = (dims, da.empty(shape, chunks=chunk, dtype=dtype))
-    return xr.Dataset(data, coords=coords)
+    ds = xr.Dataset(data, coords=coords)
+    if compressor is not None:
+        for name in variables:
+            ds[name].encoding["compressor"] = compressor
+    return ds
 
 
 def write_template(ds, path, overwrite=False):
     """Write a template's coordinates and metadata; no data chunk is written."""
-    _place(ds, path, overwrite, compute=False)
+    chosen = {
+        name: {"compressor": var.encoding["compressor"]}
+        for name, var in ds.data_vars.items()
+        if "compressor" in var.encoding
+    }
+    _place(ds, path, overwrite, compute=False, encoding=chosen)
 
 
 def write_store(ds, path, overwrite=False):
