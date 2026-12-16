@@ -22,20 +22,15 @@ The first four are flows of the year; the areas and the height are levels.
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
+from pyciam_hpc.config import QUANTITIES
 from pyciam_hpc.stages import StepError
 
 # the engines whose costs the quantities are checked against
 ENGINES = ("regional-scc",)
 
-NAMES = (
-    "storm_deaths",
-    "storm_capital",
-    "people_displaced",
-    "capital_abandoned",
-    "land_lost",
-    "wetland_lost",
-    "height",
-)
+NAMES = QUANTITIES
+# the quantities behind each cost type of storms
+OF_STORMS = {"stormCapital": "storm_capital", "stormPopulation": "storm_deaths"}
 UNITS = {
     "storm_deaths": "people per year",
     "storm_capital": "USD per year",

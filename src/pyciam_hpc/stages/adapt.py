@@ -17,6 +17,7 @@ import xarray as xr
 
 from pyciam_hpc import probe, registry, stages, trajectories, zarrio
 from pyciam_hpc.config import ConfigError
+from pyciam_hpc.stages import physical
 from pyciam_hpc.stages.slr import LAND_MOTION, SEA_LEVEL
 from pyciam_hpc.tasks import TaskGrid
 
@@ -41,6 +42,9 @@ class AsComputed:
         for k in range(1, costs.shape[1]):
             total += costs[:, k]
         return total, npv
+
+    def quantities(self, found, region):
+        return found
 
     def least_cost(self, npv):
         """From the NPV of a segment's regions, (region, case, ...): added one region
@@ -71,6 +75,14 @@ class Rescaled:
             total += costs[:, k] * factor if k in self.types else costs[:, k]
         return total.astype("float32"), npv
 
+    def quantities(self, found, region):
+        """What the rescaled cost types price, times the same factor."""
+        from pyCIAM.constants import COSTTYPES
+
+        scaled = {physical.OF_STORMS.get(COSTTYPES[k]) for k in self.types}
+        factor = self.factor(region)[None]
+        return {name: v * factor if name in scaled else v for name, v in found.items()}
+
     def least_cost(self, npv):
         total = npv.sum(axis=0)
         total[0] -= EPS
@@ -84,6 +96,11 @@ class Adapt(stages.TaskStep):
         writes = dict(step.writes)
         # for the segments a run names, what a task otherwise drops once it has decided
         self.every_case = writes.pop("every-case", None)
+        # the physical quantities of each scenario's chosen case, when a run stores them
+        self.physical = {
+            registry.from_id(name.partition(":")[2]): writes.pop(name)
+            for name in [n for n in writes if n.startswith("physical:")]
+        }
         self.stores = {registry.from_id(name): store for name, store in writes.items()}
 
     @cached_property
@@ -176,6 +193,19 @@ class Adapt(stages.TaskStep):
             **{self.mc_dim: ("scen_mc", self.trajectories.get_level_values(self.mc_dim).values)},
         )
         templates = dict.fromkeys(self.stores.values(), ds)
+        if self.physical:
+            inner = {d: v for d, v in coords.items() if d != "case"}
+            names = self.config.output.physical
+            found = zarrio.template(
+                inner,
+                self._chunks(),
+                {name: (tuple(inner), "float32") for name in names},
+                self._compressor(),
+            )
+            for name in names:
+                found[name].attrs["units"] = physical.UNITS[name]
+            found = found.assign_coords({c: ds[c] for c in ds.coords if c not in ds.dims})
+            templates |= dict.fromkeys(self.physical.values(), found)
         if self.every_case:
             templates[self.every_case] = self._every_case_template(coords)
         return templates
@@ -219,11 +249,17 @@ class Adapt(stages.TaskStep):
         return TaskGrid(sizes, self._chunks(), tasks, column=self.seg_var)
 
     def targets(self):
-        return [
+        costs = [
             stages.Target(store, name)
             for store in self.stores.values()
             for name in ("costs", "optimal_case")
         ]
+        found = [
+            stages.Target(store, name)
+            for store in self.physical.values()
+            for name in self.config.output.physical
+        ]
+        return costs + found
 
     def weight(self, task):
         """A task's regions by its trajectories, in thousands: its time follows both."""
@@ -355,12 +391,24 @@ class Adapt(stages.TaskStep):
         optimal = {s: np.empty(shape, "uint8") for s in variants}
         whole = segs[span][0] in self.kept_whole
         every = []
+        # by scenario and region, the quantities of each batch
+        found = {s: [[] for _ in mine] for s in self.physical}
+        exposed = {}
+        # (trajectory, year) of the task that a run keeps, when it does not keep them all
+        mask = None if self.read is None else self.read[:, task.region["scen_mc"]].T
         for start in range(0, len(pairs), size):
             batch = slice(start, min(start + size, len(pairs)))
-            parts = [
-                self._costs(loaded.get(region) or self._inputs(region, pairs), batch)
-                for region in mine
-            ]
+            parts, shown = [], []
+            for region in mine:
+                held = loaded.get(region) or self._inputs(region, pairs)
+                parts.append(self._costs(held, batch))
+                if self.physical:
+                    if region not in exposed:
+                        exposed[region] = physical.Exposure(held[0], held[2])
+                    level = held[1].isel(seg=0, drop=True).transpose("scen_mc", "year").values
+                    shown.append((exposed[region], level[batch], held[3].values.item()))
+                    if not keep:
+                        del exposed[region]
             if whole:
                 every.append(parts)
             for scenario, variant in variants.items():
@@ -374,13 +422,47 @@ class Adapt(stages.TaskStep):
                     chosen = np.take_along_axis(total, best[None, None], axis=0)[0]
                     costs[scenario][i, 0, :, batch] = total[0][kept]
                     costs[scenario][i, 1, :, batch] = chosen[kept]
+                if scenario not in self.physical:
+                    continue
+                for i, (region, (exposure, level, refa)) in enumerate(
+                    zip(mine, shown, strict=True)
+                ):
+                    values = exposure.chosen(level, refa, best, SOLVCASES)
+                    values = variant.quantities(values, region)
+                    cells = None if mask is None or region in self.whole else mask[batch]
+                    found[scenario][i].append(
+                        {
+                            name: values[name][:, kept].astype("float32")[
+                                slice(None) if cells is None else cells
+                            ]
+                            for name in self.config.output.physical
+                        }
+                    )
         if whole:
             self._write_every_case(mine, pairs, every)
-        if self.read is not None:
-            unread = ~self.read[:, task.region["scen_mc"]]
+        if mask is not None:
             for i in (i for i, region in enumerate(mine) if region not in self.whole):
                 for block in costs.values():
-                    block[i][:, unread] = np.nan
+                    block[i][:, ~mask.T] = np.nan
+        coords = {
+            "year": self.years,
+            "scen_mc": trajectories.names(pairs),
+            **{d: self.econ[d].values for d in ("ssp", "iam")},
+        }
+        for scenario, store in self.physical.items():
+            # a region at a time: the years a run does not keep come back as nulls here
+            for i, region in enumerate(mine):
+                block = {}
+                for name in self.config.output.physical:
+                    values = np.concatenate([part[name] for part in found[scenario][i]])
+                    if mask is not None and region not in self.whole:
+                        dense = np.full((*mask.shape, *shape[1:]), np.nan, "float32")
+                        dense[mask] = values
+                        values = dense
+                    block[name] = ((self.seg_var, *coords), values.transpose(1, 0, 2, 3)[None])
+                zarrio.write_region(
+                    xr.Dataset(block, coords={self.seg_var: [region], **coords}), store
+                )
         dims = (self.seg_var, "case", "year", "scen_mc", "ssp", "iam")
         for scenario, store in self.stores.items():
             block = xr.Dataset(

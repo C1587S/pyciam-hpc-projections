@@ -30,6 +30,16 @@ SUPPORTED_VSL_SOURCES = ("store",)
 SOCIOECONOMICS_SOURCES = ("store", "panel")
 # the years of a trajectory a run stores: every one, or those a bin of the map reads
 KEEPS = ("all", "bins")
+# what the costs of the chosen case price, which a run can store beside them
+QUANTITIES = (
+    "storm_deaths",
+    "storm_capital",
+    "people_displaced",
+    "capital_abandoned",
+    "land_lost",
+    "wetland_lost",
+    "height",
+)
 # what a region without income in the panel takes
 INCOME_FILLS = ("national", "none")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
@@ -153,6 +163,8 @@ class Output:
     ssps: tuple[str, ...]
     cases: tuple[str, ...]
     iam_names: typing.Mapping[str, str]
+    # the physical quantities stored beside the costs, of QUANTITIES
+    physical: tuple[str, ...] = dataclasses.field(default=(), metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -298,7 +310,14 @@ def _check(config):
         )
     if config.subset.samples < 0:
         raise ConfigError("subset.samples must not be negative")
+    unknown = sorted(set(config.output.physical) - set(QUANTITIES))
+    if unknown:
+        raise ConfigError(
+            f"output.physical: {', '.join(unknown)} not among {', '.join(QUANTITIES)}"
+        )
     if config.trajectories is None:
+        if config.output.physical:
+            raise ConfigError("output.physical: only a project with trajectories stores them")
         if config.subset.years:
             raise ConfigError("subset.years are years of a bin map; the project has none")
         if config.debug and config.debug.segments:

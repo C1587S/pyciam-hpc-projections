@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `trajectories.keep = "bins"`: the cost stores and the finals hold of each trajectory only the years a bin of the map reads it in, null elsewhere, and `trajectories.whole` names impact regions kept in every year. Stage 7 gives the same from them. Those stores are compressed with zstd.
+- `output.physical`: the adapt task stores, beside the costs, what the costs of the chosen case price, computed from pyCIAM's inputs with its formulas: storm deaths, capital destroyed by storms, people displaced, capital abandoned, land and wetland lost, and the height of the dike or the retreat.
 
 ### Changed
 

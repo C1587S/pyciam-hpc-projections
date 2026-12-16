@@ -78,6 +78,9 @@ years = [
 ssps = ["SSP2", "SSP3", "SSP4"]
 cases = ["noAdaptation", "optimalfixed"]
 iam_names = { IIASA = "IIASA GDP", OECD = "OECD Env-Growth" }
+# physical quantities of the chosen case stored beside the costs: of storm_deaths,
+# storm_capital, people_displaced, capital_abandoned, land_lost, wetland_lost, height
+physical = []
 
 # Read-only.
 [inputs]

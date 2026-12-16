@@ -234,6 +234,10 @@ class RunPaths:
             or self.stores / "runs" / scenario.id / "costs.zarr"
         )
 
+    def physical(self, scenario):
+        """What the costs of the chosen case price: deaths, people, capital, areas."""
+        return self.stores / "runs" / scenario.id / "physical.zarr"
+
     def every_case(self, scenario):
         """The costs of every case and cost type, for the segments a run keeps them for."""
         return self.stores / "runs" / scenario.base.id / "every-case.zarr"
@@ -396,6 +400,8 @@ class RunPaths:
                 "binmap": self.binmap,
             }
             writes = {s.id: self.adapted(s) for s in variants}
+            if self.config.output.physical:
+                writes |= {f"physical:{s.id}": self.physical(s) for s in variants}
             if self.config.debug and self.config.debug.segments:
                 writes["every-case"] = self.every_case(base)
             add(4, f"adapt:{base.id}", reads, writes)

@@ -14,6 +14,7 @@ from pyciam_hpc import cli, slurm, stages, trajectories, zarrio
 from pyciam_hpc import config as cfg
 from pyciam_hpc.config import ConfigError
 from pyciam_hpc.paths import Step
+from pyciam_hpc.stages import physical
 from pyciam_hpc.stages.adapt import AsComputed
 
 UNIQUE_SEGS = sorted(set(SEGS))
@@ -81,9 +82,9 @@ def load_ciam_inputs(econ, slr, params, **kwargs):
         coords={"year": MODEL_YEARS, "seg": [region]},
     )
     sea = xr.DataArray(
-        np.zeros((len(names), len(MODEL_YEARS))),
-        dims=("scen_mc", "year"),
-        coords={"scen_mc": np.array(names, dtype=object), "year": MODEL_YEARS},
+        np.zeros((len(names), 1, len(MODEL_YEARS))),
+        dims=("scen_mc", "seg", "year"),
+        coords={"scen_mc": np.array(names, dtype=object), "seg": [region], "year": MODEL_YEARS},
     )
     return inputs, sea, "the surge lookup"
 
@@ -527,6 +528,90 @@ def test_every_case_is_kept_for_the_segments_named(staged, engine):
     elsewhere = staged(overrides=['debug.segments=["seg_00009"]'])
     with pytest.raises(ConfigError, match=r"debug\.segments: seg_00009 not in the run"):
         step(elsewhere, "adapt").templates()
+
+
+class Shown:
+    """physical.Exposure with arithmetic in place of the model: a quantity says which it
+    is, the region, the case chosen and the year."""
+
+    def __init__(self, inputs, surge):
+        (self.region,) = inputs.seg.values
+        assert surge == "the surge lookup"
+
+    def chosen(self, level, refa, best, cases):
+        from pyCIAM.constants import SOLVCASES
+
+        assert refa == refa_height("_".join(self.region.split("_")[:2]))
+        assert level.shape == (len(best), len(MODEL_YEARS)) and list(cases) == SOLVCASES
+        return {name: shown(name, self.region, best) for name in physical.NAMES}
+
+
+def shown(name, region, best, years=MODEL_YEARS):
+    """(trajectory, year, ssp, iam), whole numbers that float32 holds."""
+    which = (physical.NAMES.index(name) + 1) * 1e6 + SEG_IRS.index(region) * 1e5
+    return which + best[:, None] * 1e3 + (np.asarray(years) - 2000.0)[None, :, None, None]
+
+
+def test_the_quantities_of_the_chosen_case_go_beside_the_costs(staged, engine, monkeypatch):
+    monkeypatch.setattr(physical, "Exposure", Shown)
+    wanted = ["storm_deaths", "land_lost", "height"]
+    overrides = ["trajectories.chunk=4", "trajectories.batch=3", f"output.physical={wanted}"]
+    paths = staged(scenarios=("optimal", "fixedadapt"), overrides=overrides)
+    local, own = paths.config.scenarios
+    assert paths.physical(own) == paths.stores / "runs" / own.id / "physical.zarr"
+    runner = adapted(paths)
+    assert {t.store for t in runner.targets()} >= {paths.physical(local), paths.physical(own)}
+    years = [2010, 2020]
+    for scenario in (local, own):
+        costs = xr.open_zarr(paths.adapted(scenario), chunks=None)
+        out = xr.open_zarr(paths.physical(scenario), chunks=None)
+        assert sorted(out.data_vars) == sorted(wanted) and out.height.attrs == {"units": "m"}
+        assert out.height.dims == ("seg_ir", "year", "scen_mc", "ssp", "iam")
+        assert out.height.dtype == "float32" and list(out.scen_mc.values) == list(costs.scen_mc)
+        assert list(out.scenario.values) == [a for a, _ in TRAJECTORIES]
+        rho = xr.open_zarr(paths.ir_store(local), chunks=None).rho
+        for i, region in enumerate(SEG_IRS):
+            best = costs.optimal_case.isel(seg_ir=i).values
+            for name in wanted:
+                expected = shown(name, region, best, years)
+                if scenario is own and name == "storm_deaths":
+                    mine = rho.sel(country=SEG_COUNTRY[i]).transpose("year", "ssp", "iam")
+                    early = 1 - mine.sel(year=slice(2000, 2014)).mean("year")
+                    factor = (early / (1 - mine.sel(year=years))).transpose("year", "ssp", "iam")
+                    expected = expected * factor.values[None]
+                np.testing.assert_array_equal(
+                    out[name].isel(seg_ir=i).transpose("scen_mc", "year", "ssp", "iam").values,
+                    expected.astype("float32"),
+                )
+
+
+def test_the_quantities_keep_the_years_the_costs_keep(staged, engine, monkeypatch):
+    monkeypatch.setattr(physical, "Exposure", Shown)
+    overrides = [
+        "trajectories.chunk=4",
+        "trajectories.batch=3",
+        "output.years=[2010, 2020, 2021]",
+        'output.physical=["people_displaced"]',
+        'trajectories.keep="bins"',
+        'trajectories.whole=["IR_2"]',
+    ]
+    paths = staged(overrides=overrides)
+    scenario = paths.config.scenarios[0]
+    adapted(paths)
+    costs = xr.open_zarr(paths.adapted(scenario), chunks=None)
+    out = xr.open_zarr(paths.physical(scenario), chunks=None).people_displaced
+    for i, region in enumerate(SEG_IRS):
+        expected = shown("people_displaced", region, costs.optimal_case.isel(seg_ir=i).values)
+        expected = expected[:, np.isin(MODEL_YEARS, [2010, 2020, 2021])].astype("float32")
+        mine = out.isel(seg_ir=i).transpose("scen_mc", "year", "ssp", "iam").values
+        kept = ~np.isnan(costs.costs.isel(seg_ir=i, case=0).transpose("scen_mc", "year", ...))
+        assert kept.all() == region.endswith("IR_2") and kept.any()
+        np.testing.assert_array_equal(mine, np.where(kept, expected, np.nan))
+
+
+def test_a_quantity_without_a_name_is_refused(staged):
+    with pytest.raises(ConfigError, match="depth not among storm_deaths"):
+        staged(overrides=['output.physical=["depth", "height"]'])
 
 
 def adapted(paths):
