@@ -31,6 +31,22 @@ ENGINES = ("regional-scc",)
 NAMES = QUANTITIES
 # the quantities behind each cost type of storms
 OF_STORMS = {"stormCapital": "storm_capital", "stormPopulation": "storm_deaths"}
+# by impact region: what each quantity of its seg_ir becomes, with units. The people who
+# leave are counted apart by how: the seg_ir of a region may have chosen differently.
+BY_REGION = {
+    "storm_deaths": {"storm_deaths": "people per year"},
+    "storm_capital": {"storm_capital": "USD per year"},
+    "people_displaced": {
+        "people_displaced_planned": "people per year",
+        "people_displaced_reactive": "people per year",
+    },
+    "capital_abandoned": {"capital_abandoned": "USD per year"},
+    "land_lost": {"land_lost": "km2"},
+    "wetland_lost": {"wetland_lost": "km2"},
+    "height": {"protected_coast": "km", "retreated_coast": "km", "dike_height": "m"},
+}
+# what a region has for those to be shares of, with units
+OF_REGION = {"coast_length": "km", "capital_exposed": "USD"}
 UNITS = {
     "storm_deaths": "people per year",
     "storm_capital": "USD per year",

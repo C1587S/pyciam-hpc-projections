@@ -238,6 +238,12 @@ class RunPaths:
         """What the costs of the chosen case price: deaths, people, capital, areas."""
         return self.stores / "runs" / scenario.id / "physical.zarr"
 
+    def found(self, scenario):
+        """By impact region, what the costs of the chosen case price: beside the final,
+        an existing one included."""
+        final = self.final(scenario)
+        return final.with_name(final.name.removesuffix(".zarr") + "_physical.zarr")
+
     def every_case(self, scenario):
         """The costs of every case and cost type, for the segments a run keeps them for."""
         return self.stores / "runs" / scenario.base.id / "every-case.zarr"
@@ -407,7 +413,10 @@ class RunPaths:
             add(4, f"adapt:{base.id}", reads, writes)
         for s in scenarios:
             reads = {"costs": self.adapted(s), "ir": self.ir_store(s)}
-            add(6, f"aggregate:{s.id}", reads, {"final": self.final(s)})
+            writes = {"final": self.final(s)}
+            if self.config.output.physical:
+                reads["physical"], writes["physical"] = self.physical(s), self.found(s)
+            add(6, f"aggregate:{s.id}", reads, writes)
         for s in scenarios:
             reads = {
                 "final": self.final(s),

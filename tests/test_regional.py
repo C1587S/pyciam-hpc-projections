@@ -647,6 +647,73 @@ def test_regions_add_their_seg_ir_one_after_another(staged, engine):
         np.testing.assert_array_equal(final.costs.sel(impact_region=region).values, total)
 
 
+def test_regions_add_the_quantities_of_their_seg_ir(staged, engine, monkeypatch):
+    monkeypatch.setattr(physical, "Exposure", Shown)
+    wanted = list(physical.NAMES)
+    paths = staged(overrides=["trajectories.chunk=9", f"output.physical={wanted}"])
+    scenario = paths.config.scenarios[0]
+    adapted(paths)
+    runner = finish(step(paths, "aggregate"))
+    assert paths.found(scenario) == paths.outputs / f"{scenario.id}_physical.zarr"
+    assert dict(runner.step.writes) == {
+        "final": paths.final(scenario),
+        "physical": paths.found(scenario),
+    }
+    by_seg = xr.open_zarr(paths.physical(scenario), chunks=None).load()
+    case = xr.open_zarr(paths.adapted(scenario), chunks=None).optimal_case.load()
+    econ = xr.open_zarr(paths.ir_store(scenario), chunks=None)
+    out = xr.open_zarr(paths.found(scenario), chunks=None)
+    assert out.storm_deaths.dims == ("impact_region", "year", "scen_mc", "ssp", "iam")
+    assert out.dike_height.attrs == {"units": "m"} and out.attrs == {"dollar_year": 2019}
+    assert set(out.data_vars) == {
+        *(set(wanted) - {"people_displaced", "height"}),
+        *("people_displaced_planned", "people_displaced_reactive"),
+        *("protected_coast", "retreated_coast", "dike_height", "coast_length", "capital_exposed"),
+    }
+    assert list(out.impact_region.values) == ["IR_1", "IR_2", "IR_3"]
+    length = econ.length.values
+    capital = econ.K_2014.sum("elev") * econ.K_scale.sel(country=econ.seg_country)
+    capital = capital.sel(year=out.year.values).transpose("seg_ir", "year", "ssp", "iam").values
+    for region, positions in {"IR_1": [0, 1], "IR_2": [2], "IR_3": [3, 4]}.items():
+        mine = out.sel(impact_region=region)
+        # pyCIAM's cases: none, four that protect, five that retreat
+        chosen = [case.isel(seg_ir=i).values[None] for i in positions]
+        parts = {name: [by_seg[name].isel(seg_ir=i).values for i in positions] for name in wanted}
+        for name in (
+            "storm_deaths",
+            "storm_capital",
+            "capital_abandoned",
+            "land_lost",
+            "wetland_lost",
+        ):
+            total = sum(parts[name][1:], parts[name][0])
+            assert total.dtype == "float32"
+            np.testing.assert_array_equal(mine[name].values, total)
+        people = list(zip(parts["people_displaced"], chosen, strict=True))
+        planned = sum(p * (c >= 5) for p, c in people)
+        reactive = sum(p * (c == 0) for p, c in people)
+        np.testing.assert_allclose(mine.people_displaced_planned.values, planned, rtol=1e-6)
+        np.testing.assert_allclose(mine.people_displaced_reactive.values, reactive, rtol=1e-6)
+        assert planned.any() and reactive.any()
+        behind = [(c >= 1) & (c <= 4) for c in chosen]
+        coast = sum(length[i] * b for i, b in zip(positions, behind, strict=True))
+        coast = np.broadcast_to(coast, mine.protected_coast.shape)
+        np.testing.assert_allclose(mine.protected_coast.values, coast, rtol=1e-6)
+        away = sum(length[i] * (c >= 5) for i, c in zip(positions, chosen, strict=True))
+        np.testing.assert_allclose(
+            mine.retreated_coast.values, np.broadcast_to(away, coast.shape), rtol=1e-6
+        )
+        height = sum(
+            h * length[i] * b for h, i, b in zip(parts["height"], positions, behind, strict=True)
+        )
+        with np.errstate(invalid="ignore", divide="ignore"):
+            height = np.where(coast > 0, height / coast, np.nan)
+        assert np.isnan(height).any() and np.isfinite(height).any()
+        np.testing.assert_allclose(mine.dike_height.values, height, rtol=1e-6)
+        assert mine.coast_length.item() == pytest.approx(length[positions].sum())
+        np.testing.assert_allclose(mine.capital_exposed.values, capital[positions].sum(axis=0))
+
+
 def test_a_final_holds_the_regions_a_run_covers_in_full(staged, engine):
     text = '[subset]\nname = "west"\nsegments = ["seg_00001", "seg_00002"]\n'
     (cfg.CONFIG_DIR / "subsets" / "west.toml").write_text(text)
