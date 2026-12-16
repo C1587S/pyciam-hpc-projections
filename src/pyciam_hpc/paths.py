@@ -269,6 +269,10 @@ class RunPaths:
             or self.outputs / f"{scenario.id}_percapita.zarr"
         )
 
+    def found_by_bin(self, scenario):
+        """What the costs of the chosen case price, by GMSL bin as the per-capita results."""
+        return self.outputs / f"{scenario.id}_physical_bins.zarr"
+
     @property
     def combined(self):
         """The per-capita results of every scenario of the run."""
@@ -424,7 +428,10 @@ class RunPaths:
                 "population": given(self._people("population")),
                 "region_names": given("region_names"),
             }
-            add(7, f"percapita:{s.id}", reads, {"percapita": self.percapita(s)})
+            writes = {"percapita": self.percapita(s)}
+            if self.config.output.physical:
+                reads["physical"], writes["physical"] = self.found(s), self.found_by_bin(s)
+            add(7, f"percapita:{s.id}", reads, writes)
         add(7, "combine", {s.id: self.percapita(s) for s in scenarios}, {"combined": self.combined})
         reads = {"binmap": self.binmap, "percapita": self.combined}
         add(7, "gmsl", reads, {"gmsl": self.gmsl})

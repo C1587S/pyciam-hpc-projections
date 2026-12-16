@@ -881,6 +881,61 @@ def test_per_capita_damages_by_bin(peopled, engine):
     assert np.isfinite(out.histclim.sel(region="AAA.1", year=2021)).all()
 
 
+def test_the_quantities_go_by_bin_as_the_damages(peopled, engine, monkeypatch):
+    monkeypatch.setattr(physical, "Exposure", Shown)
+    wanted = ["storm_deaths", "land_lost", "height"]
+    overrides = ["trajectories.chunk=9", "output.years=[2020, 2021]", f"output.physical={wanted}"]
+    paths = peopled(overrides=overrides)
+    scenario = paths.config.scenarios[0]
+    to_finals(paths)
+    runner = finish(step(paths, "percapita"))
+    assert runner.step.writes["physical"] == paths.outputs / f"{scenario.id}_physical_bins.zarr"
+    out = xr.open_zarr(paths.found_by_bin(scenario), chunks=None)
+    names = ("storm_deaths", "land_lost", "protected_coast", "retreated_coast", "dike_height")
+    assert set(out.data_vars) == {
+        f"{n}_{part}" for n in (*names, "storm_deaths_per_100k") for part in ("histclim", "delta")
+    }
+    assert out.land_lost_delta.dims == ("region", "year", "batch", "slr", "model", "ssp")
+    assert out.storm_deaths_per_100k_delta.attrs == {"units": "people per 100,000 per year"}
+    assert out.land_lost_histclim.attrs == {"units": "km2"} and out.attrs["dollar_year"] == 2019
+    by_region = xr.open_zarr(paths.found(scenario), chunks=None)
+    binmap = xr.open_zarr(paths.binmap, chunks=None)
+    population = xr.open_zarr(paths.input("population"), chunks=None)["pop"]
+    position = {name: i for i, name in enumerate(by_region.scen_mc.values)}
+    for region, hierid in (("IR_1", "AAA.1"), ("IR_3", "CCC.3")):
+        people = population.sel(region=hierid, year=[2020, 2021]).transpose("year", "model", "ssp")
+        for name in names:
+            values = by_region[name].sel(impact_region=region, year=[2020, 2021])
+            values = values.transpose("year", "scen_mc", "iam", "ssp").values
+            histclim, delta = (np.full((2, 2, 2, 2, len(SSPS)), np.nan) for _ in range(2))
+            for y, b, g in np.ndindex(2, 2, 2):
+                bin_ = binmap.isel(year=y, batch=b, slr=g)
+                if not str(bin_.scenario.values):
+                    continue
+                sample = int(bin_["sample"])
+                changed = position[f"{bin_.scenario.values}_{sample}"]
+                histclim[y, b, g] = values[y, position[f"ncc_ar6_{sample}"]]
+                delta[y, b, g] = values[y, changed] - histclim[y, b, g]
+            mine = out.sel(region=hierid)
+            np.testing.assert_array_equal(mine[f"{name}_histclim"].values, histclim)
+            np.testing.assert_array_equal(mine[f"{name}_delta"].values, delta)
+            if name == "storm_deaths":
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    rate = np.where(
+                        people.values[:, None, None] > 0, 1e5 / people.values[:, None, None], np.nan
+                    )
+                np.testing.assert_allclose(
+                    mine.storm_deaths_per_100k_delta.values, delta * rate, rtol=1e-6
+                )
+                np.testing.assert_allclose(
+                    mine.storm_deaths_per_100k_histclim.values, histclim * rate, rtol=1e-6
+                )
+    # nobody lives in CCC.3 under SSP3 of the second model in 2021: no rate, but the deaths
+    nobody = out.sel(region="CCC.3", year=2021, model=MODELS[1], ssp=SSPS[1])
+    assert np.isnan(nobody.storm_deaths_per_100k_delta).all()
+    assert np.isfinite(nobody.storm_deaths_delta).all()
+
+
 def test_the_scenarios_of_a_run_join_along_adapt_type(peopled, engine):
     paths = peopled(
         ["optimal", "fixedadapt"], overrides=["trajectories.chunk=9", "output.years=[2020, 2021]"]

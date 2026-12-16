@@ -4,6 +4,9 @@ For each impact region, year, bin and batch, the bin map names a trajectory. `hi
 the cost of the least-cost case in that year under the same sample without climate change,
 and `delta` the cost under the trajectory less that one, both divided by the region's
 population.
+
+The physical quantities a run stores go by bin the same way, each as `<name>_histclim` and
+`<name>_delta`, undivided; the storm deaths also for each 100,000 people of the region.
 """
 
 from functools import cached_property
@@ -15,6 +18,7 @@ import xarray as xr
 
 from pyciam_hpc import config as cfg
 from pyciam_hpc import registry, stages, zarrio
+from pyciam_hpc.stages import physical
 from pyciam_hpc.tasks import TaskGrid
 
 ENGINES = ("regional-scc",)
@@ -24,6 +28,8 @@ GMSL = "gsl_msl05"
 REGION_CHUNK = 100
 YEAR_CHUNK = 10
 ORDER = ("region", "year", "batch", "slr", "model", "ssp")
+PARTS = ("histclim", "delta")
+RATE = "storm_deaths_per_100k"
 
 
 class PerCapita(stages.TaskStep):
@@ -31,6 +37,20 @@ class PerCapita(stages.TaskStep):
         super().__init__(config, paths, step)
         self.store = step.writes["percapita"]
         self.mc_dim = config.grid.mc_dim
+        # the quantities by region and where they go by bin, when a run stores them
+        self.physical, self.by_bin = step.reads.get("physical"), step.writes.get("physical")
+
+    @cached_property
+    def quantities(self):
+        """{name by region: unit}, with the deaths for each 100,000 people last."""
+        names = {
+            name: unit
+            for quantity in self.config.output.physical
+            for name, unit in physical.BY_REGION[quantity].items()
+        }
+        if "storm_deaths" in names:
+            names[RATE] = "people per 100,000 per year"
+        return names
 
     @cached_property
     def final(self):
@@ -109,14 +129,29 @@ class PerCapita(stages.TaskStep):
             {"histclim": (ORDER, "float32"), "delta": (ORDER, "float32")},
         )
         ds.attrs = {"units": "USD per capita", **self.final.attrs}
-        return {self.store: ds}
+        if not self.by_bin:
+            return {self.store: ds}
+        found = zarrio.template(
+            coords,
+            {"region": REGION_CHUNK, "year": YEAR_CHUNK},
+            {f"{n}_{part}": (ORDER, "float32") for n in self.quantities for part in PARTS},
+        )
+        for name, unit in self.quantities.items():
+            for part in PARTS:
+                found[f"{name}_{part}"].attrs["units"] = unit
+        found.attrs = self.final.attrs
+        return {self.store: ds, self.by_bin: found}
 
     def grid(self):
         chunk = {"region": REGION_CHUNK}
         return TaskGrid({"region": len(self.regions)}, chunk, chunk, column="region")
 
     def targets(self):
-        return [stages.Target(self.store, name) for name in ("histclim", "delta")]
+        targets = [stages.Target(self.store, name) for name in PARTS]
+        if self.by_bin:
+            names = [f"{n}_{part}" for n in self.quantities for part in PARTS]
+            targets += [stages.Target(self.by_bin, name) for name in names]
+        return targets
 
     def run(self, task):
         regions = self.regions[task.region["region"]]
@@ -155,6 +190,37 @@ class PerCapita(stages.TaskStep):
             },
         )
         zarrio.write_region(block, self.store)
+        if self.by_bin:
+            found = self._by_bin(regions, people, years, with_, without, chosen)
+            block = xr.Dataset({k: (inner, v) for k, v in found.items()}, coords=block.coords)
+            zarrio.write_region(block, self.by_bin)
+
+    def _by_bin(self, regions, people, years, with_, without, chosen):
+        """Each quantity of some regions under the sample without climate change and its
+        change under the trajectory: {name: (region, year, batch, slr, ssp, model)}."""
+        store = xr.open_zarr(str(self.physical), chunks=None).sel(year=self.years)
+        valid = chosen[..., None, None]
+        out = {f"{n}_{part}": [] for n in self.quantities for part in PARTS}
+        for region, name in regions:
+            pop = people.sel(region=name).values[:, None, None]
+            for quantity in self.quantities:
+                source = "storm_deaths" if quantity == RATE else quantity
+                mine = store[source].sel({self.config.grid.agg_var: region})
+                mine = mine.transpose("year", "scen_mc", "ssp", "iam").values
+                changed, same = mine[years, with_], mine[years, without]
+                # a region with no coast behind a dike has no dike height
+                if source != "dike_height" and np.isnan(np.stack([changed, same])[:, chosen]).any():
+                    raise stages.StepError(f"null {source} of {region} in a year the bins read")
+                scale, known = 1, valid
+                if quantity == RATE:
+                    with np.errstate(divide="ignore"):
+                        scale, known = 1e5 / pop, valid & (pop > 0)
+                with np.errstate(invalid="ignore"):
+                    out[f"{quantity}_histclim"].append(np.where(known, same * scale, np.nan))
+                    out[f"{quantity}_delta"].append(
+                        np.where(known, (changed - same) * scale, np.nan)
+                    )
+        return {name: np.stack(values).astype("float32") for name, values in out.items()}
 
 
 class Combined(stages.StoreStep):
