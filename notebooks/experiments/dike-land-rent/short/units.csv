@@ -1,0 +1,7 @@
+quantity,pyCIAM input data,CIAM.gms,Diaz (2016) supplement
+coast length,km,not stated,km (p. 9)
+dike height,m,m (line 250),vertical m (p. 12)
+dike width over height,1.7,1.7 (line 325),1.7 (p. 12)
+land rent,land value in 2019 USD PPP per km2 x a yearly rate,2010 USD million per sqkm per year (line 92),land value x area (Eq. 7)
+protection cost,2019 USD PPP per km per vert m2,USD million per km per vert m squared (line 96),USD million per km per vertical m (p. 12)
+area,km2,sqkm (lines 69 and 343),sq km (Fig. SM 7)

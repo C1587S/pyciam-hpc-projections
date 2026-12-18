@@ -124,6 +124,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+# notebooks kept as they were written
+extend-exclude = ["notebooks/experiments"]
 
 [tool.ruff.lint]
 extend-select = ["B", "I", "UP", "SIM", "RUF"]
