@@ -36,6 +36,8 @@ def main(libs, notebook):
         spec = Path(home) / "kernels" / "engine"
         spec.mkdir(parents=True)
         start = [sys.executable, "-c", KERNEL.format(libs=str(libs)), "-f", "{connection_file}"]
+        # IPython keeps no history of the run
+        start.append("--HistoryManager.enabled=False")
         (spec / "kernel.json").write_text(
             json.dumps({"argv": start, "display_name": "engine", "language": "python"})
         )
