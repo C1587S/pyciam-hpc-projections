@@ -6,10 +6,16 @@ site = "rcc"
 [defaults.regional-scc]
 scenarios = ["optimal", "fixedadapt", "globaladapt"]
 partition = "amd"
-# any other key of the config: the years the bins read, and the outputs on scratch
-set = { "trajectories.keep" = "bins", "site.roots.outputs" = "{work}/outputs" }
 # the SLR store of the stratified subset, which holds the sites of small
 existing = { slr = "{work}/regional-scc/slr-m1/stores/slr/climate-local.zarr" }
+
+# Any other key of the config.
+[defaults.regional-scc.set]
+# the years the bins read
+"trajectories.keep" = "bins"
+# the run folders on the scratch of Midway2, with their outputs
+"site.roots.work" = "/scratch/midway2/{user}/pyciam-hpc"
+"site.roots.outputs" = "{work}/outputs"
 
 # The job of each stage: cores, each running a task at a time, memory a core, minutes.
 [defaults.regional-scc.jobs]

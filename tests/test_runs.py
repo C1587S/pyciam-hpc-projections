@@ -163,8 +163,10 @@ def test_the_runs_of_the_repository_resolve():
     assert len(found) == len({run.config.hash for run in found.values()})
     for run in found.values():
         assert run.site == "rcc" and run.paths.run.name == run.name
-        # the site has the image of the run's engine
-        assert f"-{run.config.engine}.sif python " in runs.command(run.config, run.paths)
+        command, roots = runs.command(run.config, run.paths), run.paths.roots
+        # the site has the image of the run's engine, and the image sees the run's roots
+        assert f"-{run.config.engine}.sif python " in command
+        assert f",{roots['work']},{roots['outputs']} " in command
         for stage in run.steps:
             assert run.job(stage).cpus >= 1
     assert runs.listing(found)[-1].startswith(f"{len(found)} runs, ")

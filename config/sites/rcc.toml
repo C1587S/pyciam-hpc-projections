@@ -25,10 +25,10 @@ rounds = 3
 # a job starts from the login environment; the system profile defines module where
 # that lacks it
 setup = "command -v module > /dev/null || source /etc/profile; module load apptainer; module list"
-# the package from the clone, in the engine's image; the SLURM ids and partition go in
-# by name, for the records
+# the package from the clone, in the engine's image, which sees the work and outputs
+# roots; the SLURM ids and partition go in by name, for the records
 command = """\
-apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{outputs} \
+apptainer exec --cleanenv --bind {cil}:{cil}:ro,/scratch/midway3,{work},{outputs} \
 --env PYTHONPATH={repo}/src --env PYTHONDONTWRITEBYTECODE=1 \
 ${SLURM_JOB_ID:+--env SLURM_JOB_ID=$SLURM_JOB_ID} \
 ${SLURM_ARRAY_JOB_ID:+--env SLURM_ARRAY_JOB_ID=$SLURM_ARRAY_JOB_ID} \

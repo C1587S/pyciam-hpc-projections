@@ -103,7 +103,7 @@ An array element runs `cpus` tasks at once, each in a process with a core and `m
 uvx --python 3.12 --from snakemake==9.27.2 --with snakemake-executor-plugin-slurm==2.8.0 \
     --with "okasa[data]==1.0.0" snakemake \
     --snakefile workflow/Snakefile --workflow-profile workflow/profiles/rcc \
-    --directory /scratch/midway3/$USER/pyciam-hpc/snakemake --dry-run
+    --directory /scratch/midway2/$USER/pyciam-hpc/snakemake --dry-run
 python -m pyciam_hpc stage --site rcc --project inequality 2 --workers 4
 ```
 
@@ -128,7 +128,7 @@ engine = "pyciam-dike-km2"
 land_2000 = "income-population"
 ```
 
-- A run is a run folder of that name. It gives `project` and may give `subset`, `scenarios`, `existing` (step and path), `engine`, `land_2000`, any other key of the config under `set`, `partition` and `jobs`. What it does not give comes from `[defaults.<project>]`.
+- A run is a run folder of that name under the work root, which `set` may give as `site.roots.work`. It gives `project` and may give `subset`, `scenarios`, `existing` (step and path), `engine`, `land_2000`, any other key of the config under `set`, `partition` and `jobs`. What it does not give comes from `[defaults.<project>]`.
 - `jobs` gives the job of each stage its cores, the memory of each core and its minutes. The partition is one of the site's, and the job takes its QOS and the site's account.
 - `--config only=NAME,NAME` makes some of the runs, and `--config runs=PATH` reads another file.
 - With the profile `workflow/profiles/rcc` the jobs go through Snakemake's SLURM executor plugin. Snakemake runs on a login node until the jobs end and keeps its own files under `--directory`.
