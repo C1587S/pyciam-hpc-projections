@@ -42,6 +42,9 @@ QUANTITIES = (
 )
 # what a region without income in the panel takes
 INCOME_FILLS = ("national", "none")
+# the land and wetland values of 2000 in a store built from a panel: the input store's,
+# or those scaled by the panel's income and population of 2000 over the store's
+LANDS_2000 = ("store", "income-population", "income-without-pwt")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
 
 
@@ -202,13 +205,20 @@ class Socioeconomics:
     from it. income names its variables of income per capita, in dollars of dollar_year;
     a region's income is the first of them with a positive value. A region with none
     takes `fill`: "national", its country's income, or "none", no income and the vsl of
-    the input store. vsl_over_income is a region's vsl over its income."""
+    the input store. vsl_over_income is a region's vsl over its income.
+
+    land_2000 says what the land and wetland values of 2000 are, which a rule grows from
+    then on: "store", the input store's; "income-population", those times the panel's
+    income of 2000 over the store's and the same for population, each to the power the
+    rule gives a lasting change, in every country; "income-without-pwt", those times the
+    income ratio alone, in the countries the Penn World Table lacks."""
 
     source: str
     income: tuple[str, ...]
     dollar_year: int
     fill: str
     vsl_over_income: float
+    land_2000: str = dataclasses.field(default="store", metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -372,6 +382,15 @@ def _check_socioeconomics(panel, dollars):
         )
     if panel.vsl_over_income <= 0:
         raise ConfigError("socioeconomics.vsl_over_income must be positive")
+    if panel.land_2000 not in LANDS_2000:
+        raise ConfigError(
+            f"socioeconomics.land_2000 = {panel.land_2000!r} is not one of {', '.join(LANDS_2000)}"
+        )
+    if panel.land_2000 != "store" and panel.source != "panel":
+        raise ConfigError(
+            f"socioeconomics.land_2000 = {panel.land_2000!r} scales land values by a "
+            'panel\'s income, and source is not "panel"'
+        )
     try:
         deflator.factor(panel.dollar_year, dollars.store_year)
     except ValueError as e:

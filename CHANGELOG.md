@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - pyCIAM engine `pyciam-dike-km2`: pyCIAM 1.5.0 with the land under a dike in km2 (C1587S/pyCIAM at 3b5bb5a). It runs with the stages of regional-scc, which its engine file names under `stages`.
+- `socioeconomics.land_2000`: the land and wetland values of 2000 in the store built from the panel. `"store"`, the default, keeps the input store's. `"income-population"` scales them by the panel's income and population of 2000 over the store's, in every country, and `"income-without-pwt"` by the income alone, in the countries the Penn World Table 11.0 lacks.
 - A run's manifest records its engine with pyCIAM's version and commit, and a run folder refuses a pyCIAM at another commit.
 - `notebooks/`: each project on its smoke subset, stage by stage, with what each stage reads and writes, and `run.py`, which runs a notebook in an engine's environment.
 - `trajectories.keep = "bins"`: the cost stores and the finals hold of each trajectory only the years a bin of the map reads it in, null elsewhere, and `trajectories.whole` names impact regions kept in every year. Stage 7 gives the same from them. Those stores are compressed with zstd.

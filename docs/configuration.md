@@ -51,6 +51,7 @@ income = ["gdppc_raw", "gdppc"]
 dollar_year = 2005
 fill = "national"
 vsl_over_income = 170.93002372673675
+land_2000 = "store"
 
 [inputs]
 panel = "{cil}/gcp/outputs_newsocioeconomics/socioeconomics/1.0.0/ir_combined.zarr"
@@ -64,6 +65,16 @@ uv run pyciam-hpc plan --site rcc --project regional-scc --set 'socioeconomics.s
 
 - `"panel"`: from `inputs.panel`, a store by SSP, region, model and year with `pop`. The step `socioeconomics` builds the store stage 2 reads from it and `inputs.sliiders_ir`, and the weights of the global rho and stage 7 read its population. A region's income is the first of the `income` variables with a positive value, in dollars of `dollar_year`. A region with none takes its country's (`fill = "national"`), or stays without income and keeps the input store's vsl (`"none"`). The built store lists those regions in its `socioeconomics` attribute.
 - `"store"`: stage 2 reads `inputs.sliiders_ir` as it is, and the population is that of `inputs.national_population` and `inputs.population`. A project without the table runs this way.
+
+`land_2000` sets the land and wetland values of 2000 in the store built from the panel, which a rule grows from then on:
+
+| value | land and wetland values of 2000 |
+|---|---|
+| `"store"` | those of the input store |
+| `"income-population"` | those times (the panel's income of 2000 / the store's) ^ 0.945 times (the panel's population of 2000 / the store's) ^ 0.523, in every country |
+| `"income-without-pwt"` | those times (the panel's income of 2000 / the store's) ^ 0.945, in the countries the Penn World Table 11.0 lacks (`pwt` in `data/sliiders-countries.csv`) |
+
+The powers are what the rule gives a lasting change in the end: 0.565 / (1 - 0.402) and 0.313 / (1 - 0.402).
 
 ## Existing results
 
