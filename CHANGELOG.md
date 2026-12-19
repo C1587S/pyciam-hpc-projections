@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- pyCIAM engine `pyciam-dike-km2`: pyCIAM 1.5.0 with the land under a dike in km2 (C1587S/pyCIAM at 3b5bb5a). It runs with the stages of regional-scc, which its engine file names under `stages`.
 - `notebooks/`: each project on its smoke subset, stage by stage, with what each stage reads and writes, and `run.py`, which runs a notebook in an engine's environment.
 - `trajectories.keep = "bins"`: the cost stores and the finals hold of each trajectory only the years a bin of the map reads it in, null elsewhere, and `trajectories.whole` names impact regions kept in every year. Stage 7 gives the same from them. Those stores are compressed with zstd.
 - `output.physical`: the adapt task stores, beside the costs, what the costs of the chosen case price, computed from pyCIAM's inputs with its formulas: storm deaths, capital destroyed by storms, people displaced, capital abandoned, land and wetland lost, and the height of the dike or the retreat. Stage 6 adds them to impact regions, in `<scenario id>_physical.zarr` beside each final, and stage 7 gives them by GMSL bin, the storm deaths also for each 100,000 people.

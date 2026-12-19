@@ -35,17 +35,27 @@ OVERRIDES = [
 ]
 
 
-def installed_engine():
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def installed_pyciam():
     """The engine whose pyCIAM this environment holds: an environment holds one."""
     dist = importlib.metadata.distribution("python-ciam")
     commit = json.loads(dist.read_text("direct_url.json"))["vcs_info"]["commit_id"]
-    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
-    sources = tomllib.loads(pyproject.read_text())["tool"]["uv"]["sources"]["python-ciam"]
-    return next(source["group"] for source in sources if source["rev"] == commit)
+    sources = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"]["sources"]
+    return next(s["group"] for s in sources["python-ciam"] if s["rev"] == commit)
+
+
+def installed_engine():
+    """The engine whose stages run with that pyCIAM."""
+    name = installed_pyciam()
+    engine = tomllib.loads((ROOT / "config" / "engines" / f"{name}.toml").read_text())
+    return engine.get("stages", name)
 
 
 def needs_engine(name):
-    """For a test that calls pyCIAM itself, which only one engine's environment can."""
+    """For a test that calls pyCIAM itself, which only the environments of the engines
+    with that interface can."""
     return pytest.mark.skipif(installed_engine() != name, reason=f"runs with the {name} engine")
 
 

@@ -243,6 +243,8 @@ class Config:
     trajectories: Trajectories | None = dataclasses.field(default=None, metadata=LATER)
     debug: Debug | None = dataclasses.field(default=None, metadata=LATER)
     socioeconomics: Socioeconomics | None = dataclasses.field(default=None, metadata=LATER)
+    # the engine whose stages run with this engine's pyCIAM, from the engine's file
+    stages: str = ""
 
     def to_dict(self):
         return _plain(self)
@@ -257,10 +259,10 @@ class Config:
         """sha256 of what decides the stores' contents.
 
         Not the site, which only says where they are, nor the scenarios, whose
-        stores are named by scenario.
+        stores are named by scenario, nor the stages, which the engine's name decides.
         """
         payload = _plain(self, hashing=True)
-        payload = {k: v for k, v in payload.items() if k not in ("site", "scenarios")}
+        payload = {k: v for k, v in payload.items() if k not in ("site", "scenarios", "stages")}
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -287,10 +289,9 @@ def resolve(site, project, subset=None, overrides=(), scenarios=None, existing=(
 
     if merged.get("project") != project:
         raise ConfigError(f"projects/{project}.toml sets project = {merged.get('project')!r}")
-    if not (config_dir / "engines" / f"{merged.get('engine')}.toml").is_file():
-        raise ConfigError(
-            f"engine {merged.get('engine')!r} has no file in {config_dir / 'engines'}"
-        )
+    if "stages" in merged:
+        raise ConfigError("stages: an engine's file sets it, in config/engines")
+    merged["stages"] = _stages(config_dir / "engines", merged.get("engine"))
     merged["scenarios"] = _scenarios(merged.get("scenarios"), project, config_dir)
 
     config = _build(Config, merged, "")
@@ -401,6 +402,17 @@ def _check_slurm(slurm):
                 raise ConfigError(f"{where}.mem = {job.mem!r} is not like 4G or 500M")
             if job.task_mem is not None and not MEMORY.fullmatch(job.task_mem):
                 raise ConfigError(f"{where}.task_mem = {job.task_mem!r} is not like 4G or 500M")
+
+
+def _stages(directory, name):
+    """The engine whose stages run with the pyCIAM of the engine `name`: itself, or the
+    one its file names under `stages`, an engine with stages of its own."""
+    if not (directory / f"{name}.toml").is_file():
+        raise ConfigError(f"engine {name!r} has no file in {directory}")
+    stages = _read(directory, name).get("stages", name)
+    if stages != name and _read(directory, stages).get("stages", stages) != stages:
+        raise ConfigError(f"engines/{name}.toml: {stages} runs with the stages of another engine")
+    return stages
 
 
 def _scenarios(texts, project, config_dir):
