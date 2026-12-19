@@ -63,7 +63,7 @@ A step refuses incomplete inputs:
 
 ## Manifest and records
 
-The first `run` or `jobs` writes `manifest.json` in the run folder: the config and its hash, the code version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. An input that is not there yet is recorded as absent. A run folder keeps one config: `run` refuses another hash.
+The first `run` or `jobs` writes `manifest.json` in the run folder: the config and its hash, the code version and commit, the engine with pyCIAM's version and commit, the dollar years with the deflator factor, and the size and metadata checksum of each input and existing result. An input that is not there yet is recorded as absent. A run folder keeps one config and one pyCIAM: `run` refuses another hash, and an image or environment whose pyCIAM is at another commit.
 
 Each `run` adds a file under `records/<step>/`: command, times, outcome, SLURM ids, code and pyCIAM commits, image and CPU. For a shard it lists the tasks finished and failed, the median and longest task in seconds (`task_seconds`) and the peak memory of a process (`peak_rss_mb`).
 
