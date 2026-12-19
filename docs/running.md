@@ -100,7 +100,8 @@ An array element runs `cpus` tasks at once, each in a process with a core and `m
 ## Snakemake
 
 ```bash
-uvx --python 3.12 --from snakemake==9.27.2 --with snakemake-executor-plugin-slurm==2.8.0 snakemake \
+uvx --python 3.12 --from snakemake==9.27.2 --with snakemake-executor-plugin-slurm==2.8.0 \
+    --with "okasa[data]==1.0.0" snakemake \
     --snakefile workflow/Snakefile --workflow-profile workflow/profiles/rcc \
     --directory /scratch/midway3/$USER/pyciam-hpc/snakemake --dry-run
 python -m pyciam_hpc stage --site rcc --project inequality 2 --workers 4
@@ -132,6 +133,11 @@ land_2000 = "income-population"
 - `--config only=NAME,NAME` makes some of the runs, and `--config runs=PATH` reads another file.
 - With the profile `workflow/profiles/rcc` the jobs go through Snakemake's SLURM executor plugin. Snakemake runs on a login node until the jobs end and keeps its own files under `--directory`.
 - A job writes its log to `<run>/logs/snakemake/` and its seconds and memory to `<run>/snakemake/<stage>.benchmark.tsv`.
+- When a run's last stage is finished, `workflow/record.py` writes `<run>/okasa/`, where Snakemake runs:
+  - `plan.json` and `plan.txt`: the [okasa](https://github.com/C1587S/okasa) plan of the project's spec (`workflow/specs/`), with the sizes of the stores the run wrote.
+  - `check.txt`: those stores against the spec.
+  - `runs.json`: the records as an okasa run set.
+  - `record.txt`: the run and, stage by stage, what its job took, each step with its seconds, tasks, memory, job and partition, and the stores with their files and size.
 
 `pyciam-hpc jobs` and its waves are apart from this.
 

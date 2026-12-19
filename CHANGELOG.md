@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - pyCIAM engine `pyciam-dike-km2`: pyCIAM 1.5.0 with the land under a dike in km2 (C1587S/pyCIAM at 3b5bb5a). It runs with the stages of regional-scc, which its engine file names under `stages`.
 - `socioeconomics.land_2000`: the land and wetland values of 2000 in the store built from the panel. `"store"`, the default, keeps the input store's. `"income-population"` scales them by the panel's income and population of 2000 over the store's, in every country, and `"income-without-pwt"` by the income alone, in the countries the Penn World Table 11.0 lacks.
+- A run the workflow makes keeps its okasa plan and its record in `<run>/okasa/`: the plan of the project's spec with the sizes of its stores, the records as an okasa run set, and, as text, each stage's job and steps with their seconds, memory, job and partition.
 - `workflow/Snakefile` makes the runs of `config/runs.toml` with Snakemake, a job for each stage of each run, on the RCC through the profile `workflow/profiles/rcc`. A run names its project, subset, engine and land values of 2000. The command `stage` runs the unfinished steps of a stage in order.
 - `subset.batches`: the batches of the bin map a run takes, with the results of stage 7 for those. The subset `small`: 125 segments of `stratified` that cover 37 impact regions, with two batches.
 - A run's manifest records its engine with pyCIAM's version and commit, and a run folder refuses a pyCIAM at another commit.

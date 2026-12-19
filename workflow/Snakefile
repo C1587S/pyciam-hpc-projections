@@ -1,6 +1,7 @@
 """The runs of a runs file, a stage at a time: a rule for each stage, a job for each stage
 of each run. A job runs the stage's unfinished steps through the CLI and leaves a file
-that says the stage is finished.
+that says the stage is finished. When a run's last stage is, `record` writes its okasa
+plan and its record into the run folder.
 
     snakemake --snakefile workflow/Snakefile --workflow-profile workflow/profiles/rcc
 
@@ -35,7 +36,25 @@ wildcard_constraints:
 
 rule all:
     input:
-        [run.marker(max(run.steps)) for run in RUNS.values()],
+        [run.paths.run / "okasa" / "record.txt" for run in RUNS.values()],
+
+
+# where Snakemake runs: it reads the run folder and needs okasa
+rule record:
+    input:
+        lambda wildcards: RUNS[wildcards.run].marker(max(RUNS[wildcards.run].steps)),
+    output:
+        f"{FOLDER}/okasa/record.txt",
+        f"{FOLDER}/okasa/plan.json",
+        f"{FOLDER}/okasa/runs.json",
+    localrule: True
+    params:
+        python=sys.executable,
+        tool=REPO / "workflow" / "record.py",
+        folder=lambda wildcards: RUNS[wildcards.run].paths.run,
+        spec=lambda wildcards: REPO / "workflow" / "specs" / f"{wildcards.project}.yaml",
+    shell:
+        "{params.python} {params.tool} {params.folder} {params.spec}"
 
 
 for number, stage in STAGES.items():
