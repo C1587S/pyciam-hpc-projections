@@ -128,8 +128,9 @@ class Adapt(stages.TaskStep):
     @cached_property
     def trajectories(self):
         ncc = f"ncc_{self.config.slr.name}"
+        subset = self.config.subset
         return trajectories.from_binmap(
-            self.step.reads["binmap"], ncc, self.mc_dim, self.config.subset.years
+            self.step.reads["binmap"], ncc, self.mc_dim, subset.years, subset.batches
         )
 
     @cached_property
@@ -149,6 +150,7 @@ class Adapt(stages.TaskStep):
             self.mc_dim,
             self.years,
             self.config.subset.years,
+            self.config.subset.batches,
         )
 
     @cached_property

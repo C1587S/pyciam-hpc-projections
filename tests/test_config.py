@@ -111,7 +111,8 @@ def test_unknown_layer_names_list_the_known_ones():
     with pytest.raises(ConfigError, match=re.escape("no sites/midway2.toml; known: local, rcc")):
         cfg.resolve("midway2", "inequality")
     with pytest.raises(
-        ConfigError, match=re.escape("no subsets/tiny.toml; known: smoke, smoke-scc, stratified")
+        ConfigError,
+        match=re.escape("no subsets/tiny.toml; known: small, smoke, smoke-scc, stratified"),
     ):
         cfg.resolve("rcc", "inequality", "tiny")
 
@@ -237,5 +238,13 @@ def test_the_smoke_subset_of_a_project_with_trajectories():
     c = cfg.resolve("rcc", "regional-scc", "smoke-scc")
     assert c.subset.years == (2020, 2099) and len(c.subset.segments) == 2
     assert c.hash != cfg.resolve("rcc", "regional-scc").hash
-    with pytest.raises(ConfigError, match=r"subset\.years are years of a bin map"):
+    with pytest.raises(ConfigError, match=r"subset\.years and subset\.batches are years and"):
         cfg.resolve("rcc", "inequality", "smoke-scc")
+
+
+def test_the_small_subset_is_part_of_stratified():
+    c = cfg.resolve("rcc", "regional-scc", "small")
+    assert len(c.subset.segments) == 125 and c.subset.batches == (0, 1)
+    assert not c.subset.years
+    stratified = cfg.resolve("rcc", "regional-scc", "stratified").subset.segments
+    assert set(c.subset.segments) < set(stratified)

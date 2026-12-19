@@ -224,12 +224,14 @@ class Socioeconomics:
 @dataclass(frozen=True)
 class Subset:
     """A smaller run: whole segments, and the first samples of the SLR store (0 is all)
-    or, of the trajectories of a bin map, those of some of its years (none is all)."""
+    or, of the trajectories of a bin map, those of some of its years and batches (none
+    is all)."""
 
     name: str = "full"
     segments: tuple[str, ...] = ()
     samples: int = 0
     years: tuple[int, ...] = dataclasses.field(default=(), metadata=LATER)
+    batches: tuple[int, ...] = dataclasses.field(default=(), metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -329,8 +331,11 @@ def _check(config):
     if config.trajectories is None:
         if config.output.physical:
             raise ConfigError("output.physical: only a project with trajectories stores them")
-        if config.subset.years:
-            raise ConfigError("subset.years are years of a bin map; the project has none")
+        if config.subset.years or config.subset.batches:
+            raise ConfigError(
+                "subset.years and subset.batches are years and batches of a bin map; "
+                "the project has none"
+            )
         if config.debug and config.debug.segments:
             raise ConfigError("debug.segments keeps what only a project with trajectories drops")
         rescaled = [s.id for s in config.scenarios if s.method == "rescale"]

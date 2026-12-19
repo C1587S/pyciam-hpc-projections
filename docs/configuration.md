@@ -20,7 +20,7 @@ Unknown keys fail, and `--set` only changes keys the files set.
 
 The hash covers everything but the site and the scenarios, so a run hashes the same on the laptop and the RCC and can gain scenarios. Its first 12 characters are the default run id.
 
-A subset is whole segments, with the first samples or, for a project with trajectories, those of some years of its bin map. Its name is part of the hash. `smoke` and `smoke-scc` run a whole chain in minutes; `stratified` is 304 segments that cover 136 impact regions.
+A subset is whole segments, with the first samples or, for a project with trajectories, those of some years and batches of its bin map. Its name is part of the hash. `smoke` and `smoke-scc` run a whole chain in minutes. `stratified` is 304 segments that cover 136 impact regions. `small` is 125 of them, which cover 37, with two batches.
 
 ## Scenarios
 
