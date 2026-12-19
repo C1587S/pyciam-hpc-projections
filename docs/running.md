@@ -8,7 +8,7 @@ uv run pyciam-hpc probe --site rcc --project inequality refa:income-local
 uv run pyciam-hpc jobs --site rcc --project inequality --partition cil
 ```
 
-`plan` lists a run's steps in order. `run` and `probe` take a step name and the same layers as `plan`.
+`plan` lists a run's steps in order. `run` and `probe` take a step name and the same layers as `plan`. `stage` takes a stage's number and runs its unfinished steps in order.
 
 ## Steps
 
@@ -96,6 +96,44 @@ The site file sets:
 | `[slurm.projects.<project>]` | the same, for the steps of one project |
 
 An array element runs `cpus` tasks at once, each in a process with a core and `mem` of its own. A job asks for twice the time of its tasks plus ten minutes. For `adapt`, `task_seconds` is for one region with a thousand trajectories, and `task_mem` is added for each region of the largest segment. The records give the numbers to set these from.
+
+## Snakemake
+
+```bash
+uvx --python 3.12 --from snakemake==9.27.2 --with snakemake-executor-plugin-slurm==2.8.0 snakemake \
+    --snakefile workflow/Snakefile --workflow-profile workflow/profiles/rcc \
+    --directory /scratch/midway3/$USER/pyciam-hpc/snakemake --dry-run
+python -m pyciam_hpc stage --site rcc --project inequality 2 --workers 4
+```
+
+`workflow/Snakefile` makes the runs of `config/runs.toml`, with a rule for each stage and a job for each stage of each run. The job runs `pyciam-hpc stage`: the stage's unfinished steps in order, `--workers` tasks at once, each step with its record. It then writes `<run>/snakemake/<stage>.done`, which the next stage waits for.
+
+```toml
+site = "rcc"
+
+[defaults.regional-scc]
+scenarios = ["optimal", "fixedadapt", "globaladapt"]
+partition = "amd"
+set = { "trajectories.keep" = "bins" }
+
+[defaults.regional-scc.jobs]
+calc = { cpus = 40, mem = "5G", minutes = 180 }
+
+[[run]]
+name = "small-dike-km2-income-population"
+project = "regional-scc"
+subset = "small"
+engine = "pyciam-dike-km2"
+land_2000 = "income-population"
+```
+
+- A run is a run folder of that name. It gives `project` and may give `subset`, `scenarios`, `existing` (step and path), `engine`, `land_2000`, any other key of the config under `set`, `partition` and `jobs`. What it does not give comes from `[defaults.<project>]`.
+- `jobs` gives the job of each stage its cores, the memory of each core and its minutes. The partition is one of the site's, and the job takes its QOS and the site's account.
+- `--config only=NAME,NAME` makes some of the runs, and `--config runs=PATH` reads another file.
+- With the profile `workflow/profiles/rcc` the jobs go through Snakemake's SLURM executor plugin. Snakemake runs on a login node until the jobs end and keeps its own files under `--directory`.
+- A job writes its log to `<run>/logs/snakemake/` and its seconds and memory to `<run>/snakemake/<stage>.benchmark.tsv`.
+
+`pyciam-hpc jobs` and its waves are apart from this.
 
 ## In the image
 

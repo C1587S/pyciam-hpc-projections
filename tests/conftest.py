@@ -146,6 +146,7 @@ amd = {{ qos = "amd-qos", nodes = 2, node_cores = 2, node_mem = "64G", hours = 3
 [slurm.images]
 inequality = "{{project}}/containers/test.sif"
 regional-scc = "{{project}}/containers/test.sif"
+pyciam-dike-km2 = "{{project}}/containers/test.sif"
 
 [slurm.jobs]
 gate = {{ task_seconds = 300, mem = "4G" }}
