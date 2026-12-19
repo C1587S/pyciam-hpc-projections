@@ -33,10 +33,12 @@ def test_engine_is_a_pinned_group(path):
 @pytest.mark.parametrize("path", ENGINES, ids=lambda p: p.stem)
 def test_an_engine_lists_what_its_stages_import(path):
     imported = set()
+    # an engine with another's interface runs with that engine's stages
+    stages = tomllib.loads(path.read_text()).get("stages", path.stem)
     for module in (ROOT / "src" / "pyciam_hpc" / "stages").glob("*.py"):
         text = module.read_text()
         engines = re.search(r"^ENGINES = \((.*)\)$", text, re.MULTILINE)
-        if engines is None or f'"{path.stem}"' not in engines.group(1):
+        if engines is None or f'"{stages}"' not in engines.group(1):
             continue
         for source, names in re.findall(r"from (pyCIAM[\w.]*) import ([\w, ]+)", text):
             imported |= {f"{source}.{name.strip()}" for name in names.split(",")}

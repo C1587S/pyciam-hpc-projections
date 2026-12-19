@@ -65,7 +65,7 @@ class IRStore(StoreStep):
         income, weights = registry.income_of(self.step.key)
         source = self.step.reads["sliiders_ir"]
         ds = xr.open_zarr(str(source), chunks=None)
-        names = RENAMES.get(self.config.engine, {})
+        names = RENAMES.get(self.config.stages, {})
         ds = ds.rename({old: new for old, new in names.items() if old in ds.data_vars})
         # without one, pyCIAM would compute a vsl of its own from ypcc
         if self.config.vsl.source == "store" and "vsl" not in ds.data_vars:

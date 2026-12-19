@@ -111,7 +111,8 @@ def test_unknown_layer_names_list_the_known_ones():
     with pytest.raises(ConfigError, match=re.escape("no sites/midway2.toml; known: local, rcc")):
         cfg.resolve("midway2", "inequality")
     with pytest.raises(
-        ConfigError, match=re.escape("no subsets/tiny.toml; known: smoke, smoke-scc, stratified")
+        ConfigError,
+        match=re.escape("no subsets/tiny.toml; known: small, smoke, smoke-scc, stratified"),
     ):
         cfg.resolve("rcc", "inequality", "tiny")
 
@@ -119,6 +120,23 @@ def test_unknown_layer_names_list_the_known_ones():
 def test_engine_must_exist():
     with pytest.raises(ConfigError, match="engine 'other' has no file"):
         cfg.resolve("rcc", "inequality", overrides=["engine=other"])
+
+
+def test_an_engine_runs_with_the_stages_its_file_names(config_dir):
+    base = cfg.resolve("rcc", "regional-scc")
+    assert (base.engine, base.stages) == ("regional-scc", "regional-scc")
+    other = cfg.resolve("rcc", "regional-scc", overrides=["engine=pyciam-dike-km2"])
+    assert (other.engine, other.stages) == ("pyciam-dike-km2", "regional-scc")
+    # another pyCIAM gives other results
+    assert other.hash != base.hash
+    third = 'name = "third"\nstages = "pyciam-dike-km2"\nrequires = []\n'
+    (config_dir / "engines" / "third.toml").write_text(third)
+    with pytest.raises(ConfigError, match="runs with the stages of another engine"):
+        cfg.resolve("rcc", "regional-scc", overrides=["engine=third"], config_dir=config_dir)
+    project = config_dir / "projects" / "regional-scc.toml"
+    project.write_text('stages = "inequality"\n' + project.read_text())
+    with pytest.raises(ConfigError, match="an engine's file sets it"):
+        cfg.resolve("rcc", "regional-scc", config_dir=config_dir)
 
 
 def test_scenarios_by_name_or_id_once_each():
@@ -187,6 +205,8 @@ def test_hash_follows_what_decides_the_stores(override):
 def test_hash_is_stable():
     # changes only when a stage's inputs or settings change; update it then
     assert cfg.resolve("rcc", "inequality").hash[:12] == "abe9a5de691c"
+    assert cfg.resolve("rcc", "regional-scc").hash[:12] == "b8eefc73f889"
+    assert cfg.resolve("rcc", "regional-scc", "stratified").hash[:12] == "0168dcc9f35d"
 
 
 def test_config_is_frozen():
@@ -218,5 +238,13 @@ def test_the_smoke_subset_of_a_project_with_trajectories():
     c = cfg.resolve("rcc", "regional-scc", "smoke-scc")
     assert c.subset.years == (2020, 2099) and len(c.subset.segments) == 2
     assert c.hash != cfg.resolve("rcc", "regional-scc").hash
-    with pytest.raises(ConfigError, match=r"subset\.years are years of a bin map"):
+    with pytest.raises(ConfigError, match=r"subset\.years and subset\.batches are years and"):
         cfg.resolve("rcc", "inequality", "smoke-scc")
+
+
+def test_the_small_subset_is_part_of_stratified():
+    c = cfg.resolve("rcc", "regional-scc", "small")
+    assert len(c.subset.segments) == 125 and c.subset.batches == (0, 1)
+    assert not c.subset.years
+    stratified = cfg.resolve("rcc", "regional-scc", "stratified").subset.segments
+    assert set(c.subset.segments) < set(stratified)

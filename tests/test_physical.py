@@ -4,7 +4,7 @@ value is pyCIAM's cost of that type, in every case."""
 import numpy as np
 import pytest
 import xarray as xr
-from conftest import needs_engine
+from conftest import installed_pyciam, needs_engine
 
 from pyciam_hpc.stages import StepError, physical
 
@@ -153,7 +153,9 @@ def priced(exposure, inputs, level, case, q):
         h, before = (x[:, :, None, None] for x in exposure.heights(level, REFA, case))
         fixed, span = float(ds.pcfixedfrac), exposure.span[None, :, None, None]
         wall = fixed / 50 + (1 - fixed) * (h**2 - before**2) / span + float(ds.wall_maintcost) * h
-        land = float(ds.wall_width2height) * h * v["landrent"] / 2
+        # the dike's width in m times its length in km is 1000 times its area in km2
+        area = 1000 if installed_pyciam() == "pyciam-dike-km2" else 1
+        land = float(ds.wall_width2height) * h * v["landrent"] / 2 / area
         out["protection"] = (wall * float(ds.pc) + land) * float(ds.length)
     return out
 

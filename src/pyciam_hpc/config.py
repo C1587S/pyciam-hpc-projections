@@ -42,6 +42,9 @@ QUANTITIES = (
 )
 # what a region without income in the panel takes
 INCOME_FILLS = ("national", "none")
+# the land and wetland values of 2000 in a store built from a panel: the input store's,
+# or those scaled by the panel's income and population of 2000 over the store's
+LANDS_2000 = ("store", "income-population", "income-without-pwt")
 MEMORY = re.compile(r"[1-9]\d*[MG]")
 
 
@@ -202,24 +205,33 @@ class Socioeconomics:
     from it. income names its variables of income per capita, in dollars of dollar_year;
     a region's income is the first of them with a positive value. A region with none
     takes `fill`: "national", its country's income, or "none", no income and the vsl of
-    the input store. vsl_over_income is a region's vsl over its income."""
+    the input store. vsl_over_income is a region's vsl over its income.
+
+    land_2000 says what the land and wetland values of 2000 are, which a rule grows from
+    then on: "store", the input store's; "income-population", those times the panel's
+    income of 2000 over the store's and the same for population, each to the power the
+    rule gives a lasting change, in every country; "income-without-pwt", those times the
+    income ratio alone, in the countries the Penn World Table lacks."""
 
     source: str
     income: tuple[str, ...]
     dollar_year: int
     fill: str
     vsl_over_income: float
+    land_2000: str = dataclasses.field(default="store", metadata=LATER)
 
 
 @dataclass(frozen=True)
 class Subset:
     """A smaller run: whole segments, and the first samples of the SLR store (0 is all)
-    or, of the trajectories of a bin map, those of some of its years (none is all)."""
+    or, of the trajectories of a bin map, those of some of its years and batches (none
+    is all)."""
 
     name: str = "full"
     segments: tuple[str, ...] = ()
     samples: int = 0
     years: tuple[int, ...] = dataclasses.field(default=(), metadata=LATER)
+    batches: tuple[int, ...] = dataclasses.field(default=(), metadata=LATER)
 
 
 @dataclass(frozen=True)
@@ -243,6 +255,8 @@ class Config:
     trajectories: Trajectories | None = dataclasses.field(default=None, metadata=LATER)
     debug: Debug | None = dataclasses.field(default=None, metadata=LATER)
     socioeconomics: Socioeconomics | None = dataclasses.field(default=None, metadata=LATER)
+    # the engine whose stages run with this engine's pyCIAM, from the engine's file
+    stages: str = ""
 
     def to_dict(self):
         return _plain(self)
@@ -257,10 +271,10 @@ class Config:
         """sha256 of what decides the stores' contents.
 
         Not the site, which only says where they are, nor the scenarios, whose
-        stores are named by scenario.
+        stores are named by scenario, nor the stages, which the engine's name decides.
         """
         payload = _plain(self, hashing=True)
-        payload = {k: v for k, v in payload.items() if k not in ("site", "scenarios")}
+        payload = {k: v for k, v in payload.items() if k not in ("site", "scenarios", "stages")}
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -287,10 +301,9 @@ def resolve(site, project, subset=None, overrides=(), scenarios=None, existing=(
 
     if merged.get("project") != project:
         raise ConfigError(f"projects/{project}.toml sets project = {merged.get('project')!r}")
-    if not (config_dir / "engines" / f"{merged.get('engine')}.toml").is_file():
-        raise ConfigError(
-            f"engine {merged.get('engine')!r} has no file in {config_dir / 'engines'}"
-        )
+    if "stages" in merged:
+        raise ConfigError("stages: an engine's file sets it, in config/engines")
+    merged["stages"] = _stages(config_dir / "engines", merged.get("engine"))
     merged["scenarios"] = _scenarios(merged.get("scenarios"), project, config_dir)
 
     config = _build(Config, merged, "")
@@ -318,8 +331,11 @@ def _check(config):
     if config.trajectories is None:
         if config.output.physical:
             raise ConfigError("output.physical: only a project with trajectories stores them")
-        if config.subset.years:
-            raise ConfigError("subset.years are years of a bin map; the project has none")
+        if config.subset.years or config.subset.batches:
+            raise ConfigError(
+                "subset.years and subset.batches are years and batches of a bin map; "
+                "the project has none"
+            )
         if config.debug and config.debug.segments:
             raise ConfigError("debug.segments keeps what only a project with trajectories drops")
         rescaled = [s.id for s in config.scenarios if s.method == "rescale"]
@@ -371,6 +387,15 @@ def _check_socioeconomics(panel, dollars):
         )
     if panel.vsl_over_income <= 0:
         raise ConfigError("socioeconomics.vsl_over_income must be positive")
+    if panel.land_2000 not in LANDS_2000:
+        raise ConfigError(
+            f"socioeconomics.land_2000 = {panel.land_2000!r} is not one of {', '.join(LANDS_2000)}"
+        )
+    if panel.land_2000 != "store" and panel.source != "panel":
+        raise ConfigError(
+            f"socioeconomics.land_2000 = {panel.land_2000!r} scales land values by a "
+            'panel\'s income, and source is not "panel"'
+        )
     try:
         deflator.factor(panel.dollar_year, dollars.store_year)
     except ValueError as e:
@@ -401,6 +426,17 @@ def _check_slurm(slurm):
                 raise ConfigError(f"{where}.mem = {job.mem!r} is not like 4G or 500M")
             if job.task_mem is not None and not MEMORY.fullmatch(job.task_mem):
                 raise ConfigError(f"{where}.task_mem = {job.task_mem!r} is not like 4G or 500M")
+
+
+def _stages(directory, name):
+    """The engine whose stages run with the pyCIAM of the engine `name`: itself, or the
+    one its file names under `stages`, an engine with stages of its own."""
+    if not (directory / f"{name}.toml").is_file():
+        raise ConfigError(f"engine {name!r} has no file in {directory}")
+    stages = _read(directory, name).get("stages", name)
+    if stages != name and _read(directory, stages).get("stages", stages) != stages:
+        raise ConfigError(f"engines/{name}.toml: {stages} runs with the stages of another engine")
+    return stages
 
 
 def _scenarios(texts, project, config_dir):
